@@ -1,0 +1,352 @@
+<script setup>
+import { ref, onMounted, computed } from 'vue'
+import { useRoute } from 'vue-router'
+import { api } from '../api.js'
+import PageShell from '../components/PageShell.vue'
+import Pagination from '../components/Pagination.vue'
+
+const route = useRoute()
+
+const DEFAULT_PAGING = { page: 1, perPage: 10, total: 0, totalPages: 1, from: 0, to: 0 }
+
+const aiReady = ref(false)
+const platforms = ref([])
+const topics = ref([])
+const topicPaging = ref({ ...DEFAULT_PAGING })
+const topicKeyword = ref('')
+
+const currentTopic = ref(null)
+const draftId = ref(null)
+const title = ref('')
+const body = ref('')
+
+const generating = ref(false)
+const saving = ref(false)
+const adapting = ref(false)
+const toast = ref('')
+const versions = ref([])
+
+// 标签是滑窗切出来的，难免有不合意的，所以适配文案整体开放编辑
+const editingPlatform = ref('')
+const editText = ref('')
+
+const wordCount = computed(() => body.value.replace(/\s/g, '').length)
+
+async function loadTopics(page = topicPaging.value.page) {
+  try {
+    const { data } = await api.getTopics({
+      q: topicKeyword.value,
+      page,
+      perPage: 10
+    })
+    topics.value = data.items
+    topicPaging.value = data.pagination
+  } catch (e) {
+    toast.value = e.message
+  }
+}
+
+/** 载入某选题下已有的成稿（没有则清空编辑器，等用户点 AI 成稿） */
+async function pickTopic(t) {
+  currentTopic.value = t
+  title.value = t.title
+  draftId.value = null
+  body.value = ''
+  versions.value = []
+  // 列表接口不带 topic_id 过滤，这里用选题标题反查成稿再精确匹配
+  const list = await api.getDrafts({ q: t.title, page: 1, perPage: 5 })
+  const hit = list.data.items.find((d) => d.topic_id === t.id)
+  if (hit) {
+    await openDraft(hit.id)
+  }
+}
+
+async function openDraft(id) {
+  const { data } = await api.getDraft(id)
+  draftId.value = data.id
+  title.value = data.title
+  body.value = data.body || ''
+  versions.value = data.versions || []
+}
+
+async function generate() {
+  if (!currentTopic.value) {
+    toast.value = '先在左侧选一个选题'
+    return
+  }
+  generating.value = true
+  toast.value = 'AI 成稿中，通常 10 秒左右…'
+  try {
+    const { data } = await api.generateDraft({
+      topic_id: currentTopic.value.id,
+      title: currentTopic.value.title
+    })
+    await openDraft(data.id)
+    toast.value = `成稿完成：${data.wordCount} 字，耗时 ${(data.costMs / 1000).toFixed(1)}s`
+    await loadTopics()
+  } catch (e) {
+    toast.value = `成稿失败：${e.message}`
+  } finally {
+    generating.value = false
+  }
+}
+
+async function save() {
+  if (!title.value.trim()) {
+    toast.value = '标题不能为空'
+    return
+  }
+  saving.value = true
+  try {
+    if (draftId.value) {
+      await api.updateDraft(draftId.value, { title: title.value, body: body.value })
+      toast.value = '已保存'
+    } else {
+      const { data } = await api.createDraft({
+        topic_id: currentTopic.value?.id || null,
+        title: title.value,
+        body: body.value
+      })
+      draftId.value = data.id
+      toast.value = '已创建'
+    }
+  } catch (e) {
+    toast.value = `保存失败：${e.message}`
+  } finally {
+    saving.value = false
+  }
+}
+
+async function adaptOne(p) {
+  if (!draftId.value) return
+  try {
+    await api.adaptDraft(draftId.value, p.key)
+    const { data } = await api.getDraft(draftId.value)
+    versions.value = data.versions
+    toast.value = `已适配${p.label}`
+  } catch (e) {
+    toast.value = e.message
+  }
+}
+
+async function adaptAll() {
+  if (!draftId.value) return
+  adapting.value = true
+  try {
+    await api.adaptAll(draftId.value)
+    const { data } = await api.getDraft(draftId.value)
+    versions.value = data.versions
+    toast.value = '已适配全部平台'
+  } catch (e) {
+    toast.value = e.message
+  } finally {
+    adapting.value = false
+  }
+}
+
+function startEdit(p) {
+  const v = versionOf(p.key)
+  if (!v) return
+  editingPlatform.value = p.key
+  editText.value = v.body
+}
+
+async function saveEdit(p) {
+  try {
+    await api.updateDraftVersion(draftId.value, p.key, editText.value)
+    const { data } = await api.getDraft(draftId.value)
+    versions.value = data.versions
+    editingPlatform.value = ''
+    toast.value = `${p.label}文案已更新`
+  } catch (e) {
+    toast.value = e.message
+  }
+}
+
+async function copyText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.value = `${label}已复制到剪贴板`
+  } catch {
+    toast.value = '复制失败，请手动选中文本'
+  }
+}
+
+const versionOf = (key) => versions.value.find((v) => v.platform === key)
+
+onMounted(async () => {
+  try {
+    aiReady.value = (await api.getAiSettings()).data.configured
+    platforms.value = (await api.getPlatforms()).data.platforms
+  } catch {
+    /* 未配置也不影响手动写作 */
+  }
+  await loadTopics()
+
+  // 从选题池点「去写」进来时自动定位
+  const qid = Number(route.query.topic)
+  if (qid) {
+    const { data } = await api.getTopics({ page: 1, perPage: 200 })
+    const t = data.items.find((x) => x.id === qid)
+    if (t) await pickTopic(t)
+  }
+})
+</script>
+
+<template>
+  <PageShell
+    title="成稿工作台"
+    desc="选一个选题 → AI 成稿 → 微调 → 一键适配 5 个平台复制走。没配 AI 也能手动写。"
+    step="FR-04 / FR-05 · Step 6"
+  >
+    <div class="grid gap-4 lg:grid-cols-3">
+      <!-- 选题列表 -->
+      <div class="rounded-xl border border-line bg-white p-4">
+        <p class="mb-2 text-[13px] font-medium">选题</p>
+        <input
+          v-model="topicKeyword"
+          placeholder="搜索选题，回车"
+          class="mb-2 w-full rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand"
+          @keyup.enter="loadTopics(1)"
+        />
+        <p v-if="!topics.length" class="py-4 text-center text-[12px] text-muted">暂无选题</p>
+        <ul v-else class="flex flex-col gap-1">
+          <li v-for="t in topics" :key="t.id">
+            <button
+              class="w-full rounded-lg border px-2.5 py-2 text-left text-[12px]"
+              :class="
+                currentTopic?.id === t.id
+                  ? 'border-brand bg-brand/5 text-brand'
+                  : 'border-line hover:border-brand'
+              "
+              @click="pickTopic(t)"
+            >
+              <span class="block truncate font-medium">{{ t.title }}</span>
+              <span class="text-[11px] text-muted">{{ t.status }}</span>
+            </button>
+          </li>
+        </ul>
+        <Pagination :pagination="topicPaging" :sizes="[10, 20]" @change="(p) => loadTopics(p.page)" />
+      </div>
+
+      <!-- 编辑器 -->
+      <div class="lg:col-span-2 rounded-xl border border-line bg-white p-4">
+        <div class="mb-3 flex flex-wrap items-center gap-2">
+          <button
+            class="rounded-lg px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+            :class="aiReady ? 'bg-brand' : 'bg-gray-300'"
+            :disabled="!aiReady || generating || !currentTopic"
+            :title="aiReady ? '' : '请先在 AI 模型设置页完成配置'"
+            @click="generate"
+          >
+            {{ generating ? '成稿中…' : 'AI 成稿' }}
+          </button>
+          <button
+            class="rounded-lg border border-line px-3 py-1.5 text-[12px] disabled:opacity-50"
+            :disabled="saving"
+            @click="save"
+          >
+            {{ saving ? '保存中' : '保存成稿' }}
+          </button>
+          <button
+            class="rounded-lg border border-line px-3 py-1.5 text-[12px] disabled:opacity-50"
+            :disabled="!draftId || adapting"
+            @click="adaptAll"
+          >
+            {{ adapting ? '适配中' : '一键适配全部' }}
+          </button>
+          <span class="ml-auto text-[12px] text-muted">{{ wordCount }} 字</span>
+        </div>
+
+        <p v-if="!aiReady" class="mb-3 text-[12px] text-warn">
+          未配置 AI 模型，
+          <router-link to="/settings" class="text-brand underline">去设置</router-link>
+          后可用 AI 成稿；手动写 + 适配现在就能用。
+        </p>
+
+        <input
+          v-model="title"
+          placeholder="文章标题"
+          class="mb-2 w-full rounded-lg border border-line px-3 py-2 text-[13px] font-medium outline-none focus:border-brand"
+        />
+        <textarea
+          v-model="body"
+          rows="18"
+          placeholder="正文。点「AI 成稿」自动生成，也可以直接粘贴或手写。"
+          class="w-full rounded-lg border border-line p-3 text-[13px] leading-relaxed outline-none focus:border-brand"
+        ></textarea>
+
+        <!-- 适配结果 -->
+        <div v-if="draftId" class="mt-4 border-t border-line pt-4">
+          <p class="mb-2 text-[13px] font-medium">多平台适配</p>
+          <div class="grid gap-2 sm:grid-cols-2">
+            <div
+              v-for="p in platforms"
+              :key="p.key"
+              class="rounded-lg border border-line p-3"
+            >
+              <div class="mb-1 flex items-center justify-between">
+                <p class="text-[12px] font-medium">{{ p.label }}</p>
+                <span v-if="versionOf(p.key)" class="text-[11px] text-muted">
+                  {{ versionOf(p.key).body.length }} 字
+                </span>
+              </div>
+              <p class="mb-2 text-[11px] text-muted">{{ p.note }}</p>
+              <div class="flex gap-1">
+                <button
+                  class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                  @click="adaptOne(p)"
+                >
+                  {{ versionOf(p.key) ? '重新适配' : '适配' }}
+                </button>
+                <button
+                  v-if="versionOf(p.key)"
+                  class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                  @click="copyText(versionOf(p.key).body, p.label)"
+                >
+                  复制
+                </button>
+                <button
+                  v-if="versionOf(p.key) && editingPlatform !== p.key"
+                  class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                  @click="startEdit(p)"
+                >
+                  编辑
+                </button>
+                <button
+                  v-if="editingPlatform === p.key"
+                  class="rounded border border-brand bg-brand px-2 py-1 text-[11px] text-white"
+                  @click="saveEdit(p)"
+                >
+                  保存
+                </button>
+                <button
+                  v-if="editingPlatform === p.key"
+                  class="rounded border border-line px-2 py-1 text-[11px]"
+                  @click="editingPlatform = ''"
+                >
+                  取消
+                </button>
+              </div>
+              <textarea
+                v-if="editingPlatform === p.key"
+                v-model="editText"
+                rows="10"
+                class="mt-2 w-full rounded-lg border border-brand p-2 text-[11px] leading-relaxed outline-none"
+              ></textarea>
+              <pre
+                v-else-if="versionOf(p.key)"
+                class="mt-2 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-bg p-2 text-[11px] text-muted"
+                >{{ versionOf(p.key).body }}</pre
+              >
+            </div>
+          </div>
+        </div>
+
+        <p v-if="toast" class="mt-3 text-[12px]" :class="toast.includes('失败') ? 'text-danger' : 'text-muted'">
+          {{ toast }}
+        </p>
+      </div>
+    </div>
+  </PageShell>
+</template>

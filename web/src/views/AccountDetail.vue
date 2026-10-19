@@ -1,0 +1,357 @@
+<script setup>
+import { ref, onMounted, computed } from 'vue'
+import { useRoute } from 'vue-router'
+import { api } from '../api.js'
+import PageShell from '../components/PageShell.vue'
+
+const route = useRoute()
+const id = Number(route.params.id)
+
+const METRIC_HINT = {
+  公众号: '阅读量',
+  抖音: '播放量',
+  小红书: '曝光量',
+  B站: '播放量',
+  视频号: '播放量',
+  知乎: '阅读量',
+  微博: '阅读量'
+}
+
+const data = ref(null)
+const loading = ref(true)
+const toast = ref('')
+const diagnosing = ref(false)
+const saving = ref(false)
+
+const form = ref({
+  period: 'week',
+  period_start: '',
+  period_end: '',
+  primary_metric: '',
+  value: '',
+  interactions: '',
+  fans_total: '',
+  posts: ''
+})
+
+const account = computed(() => data.value?.account || {})
+const health = computed(() => data.value?.health || {})
+const compare = computed(() => data.value?.compare || null)
+const metrics = computed(() => data.value?.metrics || [])
+
+const todayStr = () => new Date().toISOString().slice(0, 10)
+const pct = (r) => `${r >= 1 ? '+' : ''}${((r - 1) * 100).toFixed(0)}%`
+const levelClass = (lv) => ({ healthy: 'text-ok', warning: 'text-warn', danger: 'text-danger' }[lv] || 'text-muted')
+
+/** 录入时预填上期值：主指标名和粉丝数沿用，省掉重复输入 */
+function prefill() {
+  const last = metrics.value[metrics.value.length - 1]
+  const p = account.value.platform || ''
+  form.value = {
+    period: 'week',
+    period_start: todayStr(),
+    period_end: '',
+    primary_metric: last?.primary_metric || METRIC_HINT[p] || '阅读量',
+    value: '',
+    interactions: '',
+    fans_total: last?.fans_total ?? '',
+    posts: ''
+  }
+}
+
+async function load() {
+  loading.value = true
+  try {
+    data.value = (await api.getAccount(id)).data
+    if (!form.value.period_start) prefill()
+  } catch (e) {
+    toast.value = e.message
+  } finally {
+    loading.value = false
+  }
+}
+
+async function saveMetrics() {
+  saving.value = true
+  try {
+    await api.saveMetrics(id, form.value)
+    toast.value = '已保存本期指标'
+    await load()
+    prefill()
+  } catch (e) {
+    toast.value = `保存失败：${e.message}`
+  } finally {
+    saving.value = false
+  }
+}
+
+async function runDiagnose() {
+  diagnosing.value = true
+  toast.value = 'AI 诊断中…'
+  try {
+    await api.diagnose(id)
+    await load()
+    toast.value = '诊断完成'
+  } catch (e) {
+    toast.value = `诊断失败：${e.message}`
+  } finally {
+    diagnosing.value = false
+  }
+}
+
+async function toTopic(item) {
+  try {
+    const r = await api.diagItemToTopic(item.id)
+    item.to_topic_id = r.data.id
+    item.adopted = 1
+    toast.value = r.message
+  } catch (e) {
+    toast.value = e.message
+  }
+}
+
+async function toggleAdopt(item) {
+  const next = item.adopted ? 0 : 1
+  try {
+    await api.toggleDiagAdopt(item.id, next)
+    item.adopted = next
+  } catch (e) {
+    toast.value = e.message
+  }
+}
+
+async function removeMetric(m) {
+  if (!confirm(`删除 ${m.period_start} 这期记录？`)) return
+  await api.deleteMetric(id, m.id)
+  await load()
+}
+
+const maxValue = computed(() => Math.max(1, ...metrics.value.map((m) => m.value || 0)))
+const priorityLabel = (p) => ({ high: '高', medium: '中', low: '低' }[p] || p)
+
+onMounted(load)
+</script>
+
+<template>
+  <PageShell
+    title="单账号详情"
+    desc="指标录入 → 健康分 → 历史对比 → AI 诊断 → 建议一键转选题（双引擎在这里闭合）。"
+    step="FR-10 ~ FR-14 · Step 8"
+  >
+    <p v-if="loading" class="py-10 text-center text-[13px] text-muted">加载中…</p>
+
+    <template v-else>
+      <div class="mb-4 grid gap-4 lg:grid-cols-3">
+        <!-- 健康分 -->
+        <div class="rounded-xl border border-line bg-white p-5">
+          <p class="text-[12px] text-muted">{{ account.platform }} / {{ account.name }}</p>
+          <p class="mt-2 text-[36px] font-semibold leading-none" :class="levelClass(health.level)">
+            {{ health.score == null ? '—' : health.score }}
+          </p>
+          <p class="mt-1 text-[12px]" :class="levelClass(health.level)">
+            {{ health.reason || '健康分（0-100）' }}
+          </p>
+
+          <div v-if="health.parts" class="mt-4 flex flex-col gap-2 border-t border-line pt-3">
+            <div v-for="(v, k) in health.parts" :key="k" class="text-[12px]">
+              <div class="flex justify-between">
+                <span class="text-muted">{{ v.label }}</span>
+                <span :class="v.ratio >= 1 ? 'text-ok' : 'text-danger'">{{ pct(v.ratio) }}</span>
+              </div>
+              <div class="mt-1 h-1.5 overflow-hidden rounded bg-line">
+                <div class="h-full bg-brand" :style="{ width: v.score + '%' }" />
+              </div>
+            </div>
+            <p class="mt-1 text-[11px] text-muted">
+              稳定性：波动系数 {{ health.stability.cv }}，扣 {{ health.stability.penalty }} 分
+            </p>
+          </div>
+        </div>
+
+        <!-- 历史对比 -->
+        <div class="rounded-xl border border-line bg-white p-5">
+          <p class="mb-3 text-[13px] font-medium">历史对比</p>
+          <p v-if="!compare" class="text-[12px] text-muted">至少 2 期数据才能对比</p>
+          <template v-else>
+            <div class="mb-3">
+              <p class="text-[11px] text-muted">本期主指标</p>
+              <p class="text-[18px] font-semibold">{{ compare.current }}</p>
+            </div>
+            <div class="flex flex-col gap-2 text-[12px]">
+              <div class="flex items-center justify-between rounded-lg bg-bg px-3 py-2">
+                <span class="text-muted">vs 近 8 期最好（{{ compare.vsBest.period_start }}）</span>
+                <span :class="compare.vsBest.ratio >= 1 ? 'text-ok' : 'text-danger'">
+                  {{ pct(compare.vsBest.ratio) }}
+                </span>
+              </div>
+              <div class="flex items-center justify-between rounded-lg bg-bg px-3 py-2">
+                <span class="text-muted">vs 近 4 期均值（{{ compare.vsAvg4.value }}）</span>
+                <span :class="compare.vsAvg4.ratio >= 1 ? 'text-ok' : 'text-danger'">
+                  {{ pct(compare.vsAvg4.ratio) }}
+                </span>
+              </div>
+            </div>
+            <p class="mt-2 text-[11px] text-muted">不跟别人比，只跟自己的峰值与近期水平比</p>
+          </template>
+        </div>
+
+        <!-- 趋势 -->
+        <div class="rounded-xl border border-line bg-white p-5">
+          <p class="mb-3 text-[13px] font-medium">主指标趋势（{{ metrics.length }} 期）</p>
+          <p v-if="metrics.length < 1" class="text-[12px] text-muted">还没有数据</p>
+          <div v-else class="flex h-32 items-end gap-1.5">
+            <div
+              v-for="m in metrics.slice(-12)"
+              :key="m.id"
+              class="flex-1 rounded-t bg-brand/70"
+              :style="{ height: Math.max(4, ((m.value || 0) / maxValue) * 100) + '%' }"
+              :title="`${m.period_start}：${m.value}`"
+            />
+          </div>
+          <p v-if="metrics.length" class="mt-2 text-[11px] text-muted">
+            {{ metrics[metrics.length - 1].period_start }} 最新
+          </p>
+        </div>
+      </div>
+
+      <div class="grid gap-4 lg:grid-cols-3">
+        <!-- 录入 -->
+        <div class="rounded-xl border border-line bg-white p-5">
+          <p class="mb-1 text-[13px] font-medium">录入本期指标</p>
+          <p class="mb-3 text-[11px] text-muted">只填 4 个字段，2 分钟搞定</p>
+
+          <div class="mb-2 flex gap-2">
+            <select v-model="form.period" class="rounded-lg border border-line px-2 py-1.5 text-[12px]">
+              <option value="week">周</option>
+              <option value="month">月</option>
+            </select>
+            <input
+              v-model="form.period_start"
+              type="date"
+              class="flex-1 rounded-lg border border-line px-2 py-1.5 text-[12px] outline-none focus:border-brand"
+            />
+          </div>
+          <input
+            v-model="form.primary_metric"
+            placeholder="主指标名，如 阅读量"
+            class="mb-2 w-full rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand"
+          />
+          <input
+            v-model="form.value"
+            placeholder="主指标数值"
+            class="mb-2 w-full rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand"
+          />
+          <input
+            v-model="form.interactions"
+            placeholder="互动合计（赞+评+藏+转）"
+            class="mb-2 w-full rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand"
+          />
+          <input
+            v-model="form.fans_total"
+            placeholder="粉丝总数"
+            class="mb-2 w-full rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand"
+          />
+          <input
+            v-model="form.posts"
+            placeholder="本期发文数"
+            class="mb-3 w-full rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand"
+          />
+          <button
+            class="w-full rounded-lg bg-brand py-2 text-[13px] text-white disabled:opacity-50"
+            :disabled="saving"
+            @click="saveMetrics"
+          >
+            {{ saving ? '保存中' : '保存本期' }}
+          </button>
+        </div>
+
+        <!-- 历史记录 -->
+        <div class="rounded-xl border border-line bg-white p-5">
+          <p class="mb-3 text-[13px] font-medium">历史记录</p>
+          <p v-if="!metrics.length" class="text-[12px] text-muted">还没有录入</p>
+          <ul v-else class="flex flex-col gap-1">
+            <li
+              v-for="m in [...metrics].reverse()"
+              :key="m.id"
+              class="flex items-center justify-between rounded-lg border border-line px-2.5 py-2 text-[12px]"
+            >
+              <div>
+                <p class="font-medium">{{ m.period_start }}</p>
+                <p class="text-[11px] text-muted">
+                  {{ m.primary_metric || '主指标' }} {{ m.value }} · 互动 {{ m.interactions }} · 粉丝
+                  {{ m.fans_total }} · 发文 {{ m.posts }}
+                </p>
+              </div>
+              <button class="ml-2 text-[11px] text-muted hover:text-danger" @click="removeMetric(m)">
+                删
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <!-- 诊断 -->
+        <div class="rounded-xl border border-line bg-white p-5">
+          <div class="mb-3 flex items-center justify-between">
+            <p class="text-[13px] font-medium">AI 诊断</p>
+            <button
+              class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+              :disabled="diagnosing || metrics.length < 2"
+              :title="metrics.length < 2 ? '至少 2 期数据才能诊断' : ''"
+              @click="runDiagnose"
+            >
+              {{ diagnosing ? '诊断中…' : '开始诊断' }}
+            </button>
+          </div>
+
+          <p v-if="metrics.length < 2" class="text-[12px] text-muted">先录满 2 期，才有对比基准</p>
+          <p v-else-if="!data.diagnosisItems.length" class="text-[12px] text-muted">
+            还没诊断过。诊断会给出 3 条可执行的改进建议。
+          </p>
+
+          <ul v-else class="flex flex-col gap-2">
+            <li
+              v-for="it in data.diagnosisItems"
+              :key="it.id"
+              class="rounded-lg border border-line p-3"
+            >
+              <div class="flex items-center gap-2">
+                <span
+                  class="rounded px-1.5 py-0.5 text-[11px]"
+                  :class="{
+                    'bg-danger/15 text-danger': it.priority === 'high',
+                    'bg-warn/15 text-warn': it.priority === 'medium',
+                    'bg-line text-muted': it.priority === 'low'
+                  }"
+                >
+                  {{ priorityLabel(it.priority) }}
+                </span>
+                <p class="text-[12px] font-medium">{{ it.problem }}</p>
+              </div>
+              <p class="mt-1 text-[11px] text-muted">依据：{{ it.basis }}</p>
+              <p class="mt-0.5 text-[11px]">动作：{{ it.action }}</p>
+              <div class="mt-2 flex gap-1">
+                <button
+                  v-if="!it.to_topic_id"
+                  class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                  @click="toTopic(it)"
+                >
+                  转为选题
+                </button>
+                <span v-else class="rounded bg-ok/15 px-2 py-1 text-[11px] text-ok">已转选题</span>
+                <button
+                  class="rounded border border-line px-2 py-1 text-[11px]"
+                  :class="it.adopted ? 'bg-ok/10 text-ok' : ''"
+                  @click="toggleAdopt(it)"
+                >
+                  {{ it.adopted ? '已采纳' : '标采纳' }}
+                </button>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </template>
+
+    <p v-if="toast" class="mt-3 text-[12px] text-muted">{{ toast }}</p>
+  </PageShell>
+</template>
