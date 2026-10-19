@@ -58,6 +58,7 @@ export const api = {
   adaptAll: (id) => post(`/drafts/${id}/adapt-all`),
   updateDraftVersion: (id, platform, body) => put(`/drafts/${id}/versions/${platform}`, { body }),
   removeDraftVersion: (id, platform) => del(`/drafts/${id}/versions/${platform}`),
+  publishDraft: (id, platform) => post(`/drafts/${id}/publish/${platform}`),
 
   getAccounts: (params = {}) => request(`/accounts${qs(params)}`),
   createAccount: (payload) => post('/accounts', payload),
@@ -65,6 +66,7 @@ export const api = {
   deleteAccount: (id) => del(`/accounts/${id}`),
   saveMetrics: (id, payload) => post(`/accounts/${id}/metrics`, payload),
   deleteMetric: (id, metricId) => del(`/accounts/${id}/metrics/${metricId}`),
+  setAccountFlag: (id, flag, note = '') => patch(`/accounts/${id}/flag`, { flag, flag_note: note }),
   diagnose: (id) => post(`/accounts/${id}/diagnose`),
   diagItemToTopic: (itemId) => post(`/accounts/diagnosis-items/${itemId}/to-topic`),
   toggleDiagAdopt: (itemId, adopted) => patch(`/accounts/diagnosis-items/${itemId}/adopt`, { adopted })

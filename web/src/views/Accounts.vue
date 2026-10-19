@@ -55,6 +55,13 @@ const levelLabel = (lv) => ({ healthy: '健康', warning: '需关注', danger: '
 
 const pct = (r) => `${r >= 0 ? '+' : ''}${((r - 1) * 100).toFixed(0)}%`
 
+/** 预警取最紧急的 2 条展示，剩下的折叠成计数，避免卡片被撑爆 */
+const topAlerts = (a) => (a.alerts || []).slice(0, 2)
+const alertClass = (lv) => (lv === 'danger' ? 'bg-danger/10 text-danger' : 'bg-warn/15 text-warn')
+
+const totalDanger = () => items.value.reduce((n, a) => n + (a.alertCount?.danger || 0), 0)
+const totalWarn = () => items.value.reduce((n, a) => n + (a.alertCount?.warn || 0), 0)
+
 onMounted(() => load())
 </script>
 
@@ -88,6 +95,18 @@ onMounted(() => load())
       </button>
     </div>
 
+    <!-- 全站预警条：一眼看到有几个账号出事了 -->
+    <div
+      v-if="totalDanger() || totalWarn()"
+      class="mb-4 flex flex-wrap items-center gap-2 rounded-xl border px-4 py-2.5 text-[12px]"
+      :class="totalDanger() ? 'border-danger/40 bg-danger/10 text-danger' : 'border-warn/40 bg-warn/10 text-warn'"
+    >
+      <span class="font-medium">巡检发现异常</span>
+      <span v-if="totalDanger()">严重 {{ totalDanger() }} 条</span>
+      <span v-if="totalWarn()">提醒 {{ totalWarn() }} 条</span>
+      <span class="text-muted">指标录入即触发巡检，查看各卡片详情</span>
+    </div>
+
     <div v-if="loading" class="py-10 text-center text-[13px] text-muted">加载中…</div>
     <p v-else-if="!items.length" class="rounded-xl border border-line bg-white p-8 text-center text-[13px] text-muted">
       还没有账号。按计划监控 4 个：公众号 / 小红书 / 抖音 / B站
@@ -113,6 +132,22 @@ onMounted(() => load())
         <p class="mt-0.5 text-[11px]" :class="levelClass(a.health.level)">
           {{ a.health.reason || levelLabel(a.health.level) }} · 已有 {{ a.metricCount }} 期
         </p>
+
+        <!-- 异常预警：健康分是「整体评价」，预警是「具体哪里出事了」，两者都要 -->
+        <div v-if="(a.alerts || []).length" class="mt-2.5 flex flex-col gap-1">
+          <div
+            v-for="al in topAlerts(a)"
+            :key="al.code"
+            class="rounded-lg px-2 py-1.5 text-[11px] leading-snug"
+            :class="alertClass(al.level)"
+          >
+            <p class="font-medium">{{ al.title }}</p>
+            <p class="opacity-80">{{ al.reason }}</p>
+          </div>
+          <p v-if="a.alerts.length > 2" class="text-[11px] text-muted">
+            还有 {{ a.alerts.length - 2 }} 条，见详情
+          </p>
+        </div>
 
         <div v-if="a.latest" class="mt-3 border-t border-line pt-2 text-[11px] text-muted">
           <p>

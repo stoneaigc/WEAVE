@@ -3,6 +3,7 @@ import db from '../db.js'
 import { parsePaging, paginate } from '../paging.js'
 import { chatComplete } from '../aiConfig.js'
 import { adapt, PLATFORMS } from '../adapter.js'
+import { publish, publishInfo } from '../publishers.js'
 
 const router = Router()
 
@@ -34,7 +35,33 @@ function buildPrompt({ title, angle, platform }) {
 }
 
 router.get('/platforms', (req, res) => {
-  res.json({ ok: true, data: { platforms: PLATFORMS } })
+  // 把发布通道状态一起下发：前端据此决定「一键发布」按钮出不出
+  const platforms = PLATFORMS.map((p) => ({ ...p, publish: publishInfo(p.key) }))
+  res.json({ ok: true, data: { platforms } })
+})
+
+/**
+ * 一键发布（桩）：路由与契约先立好，各平台实现待接入。
+ * 现在统一返回 501 + 人话提示，前端展示为「通道未开通」，不当错误报红。
+ */
+router.post('/:id/publish/:platform', async (req, res) => {
+  const id = Number(req.params.id)
+  const platform = String(req.params.platform || '')
+  const draft = db.prepare('SELECT id, title, body, status FROM drafts WHERE id = ?').get(id)
+  if (!draft) return res.status(404).json({ ok: false, error: '成稿不存在' })
+
+  const version = db
+    .prepare('SELECT platform, body FROM draft_versions WHERE draft_id = ? AND platform = ?')
+    .get(id, platform)
+  if (!version) return res.status(400).json({ ok: false, error: '该平台还没适配，先生成适配版' })
+
+  try {
+    const r = await publish({ platform, draft, version })
+    db.prepare("UPDATE drafts SET status = 'published', updated_at = datetime('now','localtime') WHERE id = ?").run(id)
+    res.json({ ok: true, data: r || {}, message: '已发布' })
+  } catch (e) {
+    res.status(e.status || 500).json({ ok: false, error: e.message })
+  }
 })
 
 /** 成稿列表：分页 + 关键词 */

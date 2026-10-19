@@ -2,6 +2,7 @@ import { Router } from 'express'
 import db from '../db.js'
 import { parsePaging, paginate } from '../paging.js'
 import { chatComplete } from '../aiConfig.js'
+import { detectAlerts, countAlerts } from '../alerts.js'
 
 const router = Router()
 
@@ -96,7 +97,7 @@ function metricsOf(accountId) {
 router.get('/', (req, res) => {
   const { page, perPage, offset } = parsePaging(req.query, { perPage: 10 })
   const { items, pagination } = paginate(db, {
-    select: 'id, platform, name, status, created_at',
+    select: 'id, platform, name, status, flag, flag_note, created_at',
     from: 'accounts',
     order: 'id ASC',
     page,
@@ -108,10 +109,13 @@ router.get('/', (req, res) => {
     const rows = metricsOf(a.id)
     const h = calcHealth(rows)
     const last = rows[rows.length - 1]
+    const alerts = a.status === 'active' ? detectAlerts(rows, a) : []
     return {
       ...a,
       metricCount: rows.length,
       health: h,
+      alerts,
+      alertCount: countAlerts(alerts),
       latest: last
         ? {
             period_start: last.period_start,
@@ -153,6 +157,23 @@ router.delete('/:id', (req, res) => {
   res.json({ ok: true, message: '已删除账号及其数据' })
 })
 
+/**
+ * 手动标记限流 / 违规（FR-14 规则 4）。
+ * 这条规则没法自动判定 —— 平台不会给接口，只能靠人看到通知后录进来。
+ * flag: 'limited' | 'violation' | null（传 null 取消）
+ */
+router.patch('/:id/flag', (req, res) => {
+  const id = Number(req.params.id)
+  if (!db.prepare('SELECT id FROM accounts WHERE id = ?').get(id)) {
+    return res.status(404).json({ ok: false, error: '账号不存在' })
+  }
+  const raw = req.body?.flag
+  const flag = ['limited', 'violation'].includes(raw) ? raw : null
+  const note = flag ? String(req.body?.flag_note || '').trim() : ''
+  db.prepare('UPDATE accounts SET flag = ?, flag_note = ? WHERE id = ?').run(flag, note, id)
+  res.json({ ok: true, message: flag ? '已标记，预警已生效' : '已取消标记' })
+})
+
 router.get('/:id', (req, res) => {
   const id = Number(req.params.id)
   const account = db.prepare('SELECT * FROM accounts WHERE id = ?').get(id)
@@ -178,6 +199,7 @@ router.get('/:id', (req, res) => {
       metrics: rows,
       health: calcHealth(rows),
       compare: historyCompare(rows),
+      alerts: detectAlerts(rows, account),
       latest: rows[rows.length - 1] || null,
       diagnoses,
       diagnosisItems: items

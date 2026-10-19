@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { api } from '../api.js'
 import PageShell from '../components/PageShell.vue'
 import Pagination from '../components/Pagination.vue'
+import { downloadBundleMarkdown } from '../utils/export.js'
 
 const route = useRoute()
 
@@ -144,6 +145,14 @@ async function adaptAll() {
   }
 }
 
+/** 导出：正文 + 已适配的各平台版，一次带全 */
+function exportAll() {
+  const map = {}
+  platforms.value.forEach((p) => (map[p.key] = p.label))
+  downloadBundleMarkdown({ title: title.value, body: body.value, versions: versions.value, platformMap: map })
+  toast.value = '已导出 Markdown（正文 + 已适配平台版）'
+}
+
 function startEdit(p) {
   const v = versionOf(p.key)
   if (!v) return
@@ -254,6 +263,13 @@ onMounted(async () => {
             @click="adaptAll"
           >
             {{ adapting ? '适配中' : '一键适配全部' }}
+          </button>
+          <button
+            class="rounded-lg border border-line px-3 py-1.5 text-[12px] disabled:opacity-50"
+            :disabled="!body.trim()"
+            @click="exportAll"
+          >
+            导出 .md
           </button>
           <span class="ml-auto text-[12px] text-muted">{{ wordCount }} 字</span>
         </div>

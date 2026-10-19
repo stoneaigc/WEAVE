@@ -165,6 +165,11 @@ function migrate() {
   if (!draftCols.includes('cost_ms')) db.exec('ALTER TABLE drafts ADD COLUMN cost_ms INTEGER')
   if (!draftCols.includes('word_count')) db.exec('ALTER TABLE drafts ADD COLUMN word_count INTEGER')
   if (!draftCols.includes('ai_generated')) db.exec('ALTER TABLE drafts ADD COLUMN ai_generated INTEGER NOT NULL DEFAULT 0')
+
+  // 账号：手动标记「疑似限流 / 违规」，作为预警规则的第四条来源（FR-14）
+  const accCols = colsOf('accounts')
+  if (!accCols.includes('flag')) db.exec('ALTER TABLE accounts ADD COLUMN flag TEXT')
+  if (!accCols.includes('flag_note')) db.exec('ALTER TABLE accounts ADD COLUMN flag_note TEXT')
 }
 
 migrate()

@@ -38,6 +38,7 @@ const account = computed(() => data.value?.account || {})
 const health = computed(() => data.value?.health || {})
 const compare = computed(() => data.value?.compare || null)
 const metrics = computed(() => data.value?.metrics || [])
+const alerts = computed(() => data.value?.alerts || [])
 
 const todayStr = () => new Date().toISOString().slice(0, 10)
 const pct = (r) => `${r >= 1 ? '+' : ''}${((r - 1) * 100).toFixed(0)}%`
@@ -126,8 +127,28 @@ async function removeMetric(m) {
   await load()
 }
 
+/**
+ * 手动标记限流 / 违规：平台不给接口，只能人看到通知后录进来。
+ * 标记后立刻变成一条预警，参与健康分之外的独立提示。
+ */
+async function setFlag(flag) {
+  let note = ''
+  if (flag) {
+    note = prompt(flag === 'violation' ? '违规原因（可留空）：' : '疑似限流的原因（可留空）：') ?? ''
+    if (note === null) return
+  }
+  try {
+    await api.setAccountFlag(id, flag, note)
+    await load()
+    toast.value = flag ? '已标记，预警已生效' : '已取消标记'
+  } catch (e) {
+    toast.value = e.message
+  }
+}
+
 const maxValue = computed(() => Math.max(1, ...metrics.value.map((m) => m.value || 0)))
 const priorityLabel = (p) => ({ high: '高', medium: '中', low: '低' }[p] || p)
+const alertClass = (lv) => (lv === 'danger' ? 'border-danger/40 bg-danger/10 text-danger' : 'border-warn/40 bg-warn/10 text-warn')
 
 onMounted(load)
 </script>
@@ -141,6 +162,52 @@ onMounted(load)
     <p v-if="loading" class="py-10 text-center text-[13px] text-muted">加载中…</p>
 
     <template v-else>
+      <!-- 异常预警：独立成条，放在最上面，进入页面第一眼就看到 -->
+      <div class="mb-4 rounded-xl border border-line bg-white p-5">
+        <div class="mb-3 flex items-center justify-between">
+          <p class="text-[13px] font-medium">
+            异常预警
+            <span v-if="alerts.length" class="ml-1 text-[12px] text-muted">（{{ alerts.length }} 条）</span>
+          </p>
+          <div class="flex gap-1">
+            <button
+              class="rounded border border-line px-2 py-1 text-[11px] hover:border-warn hover:text-warn"
+              @click="setFlag('limited')"
+            >
+              标记疑似限流
+            </button>
+            <button
+              class="rounded border border-line px-2 py-1 text-[11px] hover:border-danger hover:text-danger"
+              @click="setFlag('violation')"
+            >
+              标记违规
+            </button>
+            <button
+              v-if="account.flag"
+              class="rounded border border-line px-2 py-1 text-[11px] hover:text-muted"
+              @click="setFlag(null)"
+            >
+              取消标记
+            </button>
+          </div>
+        </div>
+
+        <p v-if="!alerts.length" class="text-[12px] text-muted">
+          暂无异常。规则：掉粉 / 主指标环比降 ≥50% / 互动率连续 2 期下滑 / 手动标记限流违规。
+        </p>
+        <ul v-else class="flex flex-col gap-2">
+          <li
+            v-for="al in alerts"
+            :key="al.code"
+            class="rounded-lg border px-3 py-2 text-[12px]"
+            :class="alertClass(al.level)"
+          >
+            <p class="font-medium">{{ al.title }} · {{ al.reason }}</p>
+            <p class="mt-0.5 opacity-80">{{ al.detail }}</p>
+          </li>
+        </ul>
+      </div>
+
       <div class="mb-4 grid gap-4 lg:grid-cols-3">
         <!-- 健康分 -->
         <div class="rounded-xl border border-line bg-white p-5">

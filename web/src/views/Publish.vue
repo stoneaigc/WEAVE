@@ -3,6 +3,7 @@ import { ref, onMounted } from 'vue'
 import { api } from '../api.js'
 import PageShell from '../components/PageShell.vue'
 import Pagination from '../components/Pagination.vue'
+import { downloadVersionMarkdown, downloadBundleMarkdown } from '../utils/export.js'
 
 const DEFAULT_PAGING = { page: 1, perPage: 10, total: 0, totalPages: 1, from: 0, to: 0 }
 
@@ -54,12 +55,64 @@ async function ensureAdapt(id, platform) {
   }
 }
 
-async function copyText(text, label) {
+/**
+ * 复制即视为「准备发布」：FR-06 规则 3 要求复制动作把成稿置为待发布。
+ * 只在草稿态自动置位，已发布的不回退。
+ */
+async function copyText(it, platform) {
+  const v = detail.value[it.id]?.versions?.find((x) => x.platform === platform)
+  const label = platformsMap.value[platform] || platform
+  if (!v) return
   try {
-    await navigator.clipboard.writeText(text)
+    await navigator.clipboard.writeText(v.body)
     toast.value = `${label} 内容已复制，去平台粘贴即可`
+    if (it.status === 'draft') {
+      await api.updateDraftStatus(it.id, 'ready')
+      it.status = 'ready'
+    }
   } catch {
     toast.value = '复制失败，请手动选中'
+  }
+}
+
+function exportVersion(it, platform) {
+  const v = detail.value[it.id]?.versions?.find((x) => x.platform === platform)
+  if (!v) return
+  downloadVersionMarkdown({
+    title: it.title,
+    platform,
+    label: platformsMap.value[platform] || platform,
+    body: v.body,
+    tags: v.tags || []
+  })
+  toast.value = `${platformsMap.value[platform] || platform} 版已导出为 Markdown`
+}
+
+async function ensureDetail(id) {
+  if (!detail.value[id]) detail.value[id] = (await api.getDraft(id)).data
+}
+
+async function exportBundle(it) {
+  await ensureDetail(it.id)
+  const d = detail.value[it.id]
+  if (!d) return
+  downloadBundleMarkdown({
+    title: it.title,
+    body: d.body,
+    versions: d.versions || [],
+    platformMap: platformsMap.value
+  })
+  toast.value = '已导出整篇（原文 + 各平台版）'
+}
+
+async function publish(it, platform) {
+  try {
+    const r = await api.publishDraft(it.id, platform)
+    toast.value = r.message || '已发布'
+    await load()
+  } catch (e) {
+    // 501 是「通道未开通」的正常返回，不是故障，提示要有区分
+    toast.value = e.message
   }
 }
 
@@ -150,6 +203,12 @@ onMounted(async () => {
                 标已发
               </button>
               <button
+                class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                @click="exportBundle(it)"
+              >
+                导出 .md
+              </button>
+              <button
                 class="rounded border border-line px-2 py-1 text-[11px] hover:text-danger"
                 @click="remove(it)"
               >
@@ -165,21 +224,40 @@ onMounted(async () => {
               :key="p.key"
               class="rounded-lg border border-line bg-bg p-3"
             >
-              <div class="mb-1 flex items-center justify-between">
+              <div class="mb-1 flex items-start justify-between gap-2">
                 <p class="text-[12px] font-medium">{{ p.label }}</p>
                 <span class="text-[11px] text-muted">{{ p.note }}</span>
               </div>
+              <p class="mb-1.5 text-[11px] text-muted">
+                自动发布：{{ p.publish?.status === 'supported' ? '已接入' : '未开通（先复制手动发）' }}
+              </p>
               <template v-if="detail[it.id].versions.find((v) => v.platform === p.key)">
                 <pre
                   class="max-h-28 overflow-auto whitespace-pre-wrap text-[11px] leading-relaxed text-ink"
                   >{{ detail[it.id].versions.find((v) => v.platform === p.key).body }}</pre
                 >
-                <button
-                  class="mt-2 rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
-                  @click="copyText(detail[it.id].versions.find((v) => v.platform === p.key).body, p.label)"
-                >
-                  复制{{ p.label }}文案
-                </button>
+                <div class="mt-2 flex gap-1">
+                  <button
+                    class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                    @click="copyText(it, p.key)"
+                  >
+                    复制{{ p.label }}文案
+                  </button>
+                  <button
+                    class="rounded border border-line px-2 py-1 text-[11px] hover:border-ok hover:text-ok"
+                    @click="exportVersion(it, p.key)"
+                  >
+                    下载 .md
+                  </button>
+                  <!-- 自动发布通道尚未开放：口子先留着，接入后这里直接可用 -->
+                  <button
+                    v-if="p.publish?.status === 'supported'"
+                    class="rounded border border-ok px-2 py-1 text-[11px] text-ok"
+                    @click="publish(it, p.key)"
+                  >
+                    一键发布
+                  </button>
+                </div>
               </template>
               <button
                 v-else
