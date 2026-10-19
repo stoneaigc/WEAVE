@@ -18,9 +18,13 @@ const TABS = [{ key: '', label: '全部' }, ...Object.entries(STATUS).map(([k, v
 const ORIGINS = [
   { key: '', label: '全部来源' },
   { key: 'hot', label: '来自热点' },
+  { key: 'material', label: '来自素材' },
   { key: 'manual', label: '手工录入' },
   { key: 'monitor', label: '来自诊断' }
 ]
+
+/** 视图切换：选题池 / 素材区（素材区承担 FR-08 的按需补搜） */
+const view = ref('topics')
 
 const DEFAULT_PAGING = { page: 1, perPage: 20, total: 0, totalPages: 1, from: 0, to: 0 }
 
@@ -39,6 +43,102 @@ const newTopic = ref({ title: '', note: '', platform: '' })
 const suggesting = ref(false)
 const suggestions = ref([])
 const suggestErr = ref('')
+
+/* ---------- 素材区（FR-08 B 类按需补搜） ---------- */
+const mpAvailable = ref(true)
+const mpForm = ref({ keyword: '', num: 10, days: 0 })
+const mpSearching = ref(false)
+const mpResult = ref(null)
+const mpErr = ref('')
+
+const mats = ref([])
+const matPaging = ref({ ...DEFAULT_PAGING, perPage: 10 })
+const matStats = ref({ total: 0, used: 0, keywords: 0 })
+const matKeyword = ref('')
+const matChecked = ref([])
+const matLoading = ref(false)
+
+async function loadMaterials(page = matPaging.value.page, perPage = matPaging.value.perPage) {
+  matLoading.value = true
+  try {
+    const { data } = await api.getMaterials({ keyword: matKeyword.value, page, perPage })
+    mats.value = data.items
+    matPaging.value = data.pagination
+    matStats.value = data.stats
+    matChecked.value = []
+  } catch (e) {
+    toast.value = `素材加载失败：${e.message}`
+  } finally {
+    matLoading.value = false
+  }
+}
+
+async function mpSearch() {
+  const kw = mpForm.value.keyword.trim()
+  if (!kw) return
+  mpSearching.value = true
+  mpErr.value = ''
+  mpResult.value = null
+  try {
+    const { data, message } = await api.searchMaterials({
+      keyword: kw,
+      num: mpForm.value.num,
+      days: mpForm.value.days
+    })
+    mpResult.value = { ...data, message }
+    await loadMaterials(1)
+  } catch (e) {
+    mpErr.value = e.message
+  } finally {
+    mpSearching.value = false
+  }
+}
+
+async function matToTopic(m) {
+  try {
+    const { message } = await api.materialToTopic(m.id)
+    toast.value = message
+    await loadMaterials()
+  } catch (e) {
+    toast.value = e.message
+  }
+}
+
+async function adoptChecked() {
+  if (!matChecked.value.length) return
+  try {
+    const { message } = await api.materialsBatchToTopics(matChecked.value)
+    toast.value = message
+    matChecked.value = []
+    await loadMaterials()
+    await load(1)
+  } catch (e) {
+    toast.value = e.message
+  }
+}
+
+async function removeMat(m) {
+  if (!confirm(`从素材区删除「${m.title}」？`)) return
+  try {
+    await api.deleteMaterial(m.id)
+    await loadMaterials()
+  } catch (e) {
+    toast.value = e.message
+  }
+}
+
+function switchView(v) {
+  view.value = v
+  if (v === 'materials') {
+    loadMaterials(1)
+    api.getMaterialStatus().then(({ data }) => (mpAvailable.value = data.available)).catch(() => {})
+  }
+}
+
+function useKeyword(kw) {
+  mpForm.value.keyword = kw
+  switchView('materials')
+}
 
 async function load(page = paging.value.page, perPage = paging.value.perPage) {
   loading.value = true
@@ -135,7 +235,8 @@ function toWorkspace(it) {
   router.push(`/workspace?topic=${it.id}`)
 }
 
-const originTag = (it) => (it.from_monitor ? '诊断' : it.from_hot ? '热点' : '手工')
+const originTag = (it) =>
+  it.from_monitor ? '诊断' : it.from_material ? '素材' : it.from_hot ? '热点' : '手工'
 
 onMounted(() => load())
 </script>
@@ -146,6 +247,146 @@ onMounted(() => load())
     desc="热点一键转入、AI 建议选题、状态流转到成稿。条目标题双击可直接去写。"
     step="FR-03 / FR-08 · Step 5"
   >
+    <div class="mb-3 flex items-center gap-2">
+      <button
+        class="rounded-lg px-3 py-1.5 text-[13px]"
+        :class="view === 'topics' ? 'bg-brand text-white' : 'border border-line'"
+        @click="switchView('topics')"
+      >
+        选题池
+      </button>
+      <button
+        class="rounded-lg px-3 py-1.5 text-[13px]"
+        :class="view === 'materials' ? 'bg-brand text-white' : 'border border-line'"
+        @click="switchView('materials')"
+      >
+        素材区<span v-if="matStats.total" class="ml-1 text-[11px] opacity-70">{{ matStats.total }}</span>
+      </button>
+      <span class="text-[11px] text-muted">
+        素材区 = 关键词触发的公众号文章检索，只在这、不进热榜排序
+      </span>
+    </div>
+
+    <!-- ============ 素材区（FR-08 按需补搜） ============ -->
+    <template v-if="view === 'materials'">
+      <div class="mb-4 rounded-xl border border-line bg-white p-4">
+        <p class="mb-2 text-[13px] font-medium">按需补搜：公众号文章</p>
+        <p v-if="!mpAvailable" class="mb-2 text-[12px] text-warn">
+          未检测到微信检索脚本，补搜不可用。设置环境变量
+          <code class="rounded bg-line px-1">WECHAT_SEARCH_SCRIPT</code> 指向
+          scripts/search_wechat.js 后重启服务即可。
+        </p>
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            v-model="mpForm.keyword"
+            placeholder="检索关键词，如 AI 编程"
+            class="w-56 rounded-lg border border-line px-3 py-1.5 text-[13px] outline-none focus:border-brand"
+            :disabled="!mpAvailable"
+            @keyup.enter="mpSearch"
+          />
+          <label class="text-[12px] text-muted">
+            条数
+            <select
+              v-model.number="mpForm.num"
+              class="ml-1 rounded border border-line px-1.5 py-1 text-[12px] outline-none"
+            >
+              <option :value="5">5</option>
+              <option :value="10">10</option>
+              <option :value="20">20</option>
+            </select>
+          </label>
+          <label class="text-[12px] text-muted">
+            最近
+            <select
+              v-model.number="mpForm.days"
+              class="ml-1 rounded border border-line px-1.5 py-1 text-[12px] outline-none"
+            >
+              <option :value="0">不限</option>
+              <option :value="7">7 天</option>
+              <option :value="30">30 天</option>
+              <option :value="365">1 年</option>
+            </select>
+          </label>
+          <button
+            class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+            :disabled="mpSearching || !mpAvailable"
+            @click="mpSearch"
+          >
+            {{ mpSearching ? '检索中…' : '开始补搜' }}
+          </button>
+        </div>
+        <p v-if="mpResult" class="mt-2 text-[12px] text-ok">{{ mpResult.message }}</p>
+        <p v-if="mpErr" class="mt-2 text-[12px] text-danger">{{ mpErr }}</p>
+      </div>
+
+      <div class="rounded-xl border border-line bg-white p-4">
+        <div class="mb-3 flex flex-wrap items-center gap-2">
+          <input
+            v-model="matKeyword"
+            placeholder="按检索词过滤"
+            class="w-48 rounded-lg border border-line px-3 py-1.5 text-[13px] outline-none focus:border-brand"
+            @keyup.enter="loadMaterials(1)"
+          />
+          <span class="text-[11px] text-muted">
+            共 {{ matStats.total }} 篇 · 已转选题 {{ matStats.used }} · {{ matStats.keywords }} 个检索词
+          </span>
+          <button
+            class="ml-auto rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+            :disabled="!matChecked.length"
+            @click="adoptChecked"
+          >
+            收录所选进选题池{{ matChecked.length ? `（${matChecked.length}）` : '' }}
+          </button>
+        </div>
+
+        <p v-if="!mats.length && !matLoading" class="py-8 text-center text-[13px] text-muted">
+          素材区是空的。输入关键词触发补搜，找对标文章和可用素材。
+        </p>
+        <p v-if="matLoading" class="py-8 text-center text-[13px] text-muted">加载中…</p>
+
+        <ul v-else class="divide-y divide-line">
+          <li v-for="m in mats" :key="m.id" class="flex items-start gap-3 py-3">
+            <input v-model="matChecked" type="checkbox" :value="m.id" class="mt-1" />
+            <div class="min-w-0 flex-1">
+              <a
+                v-if="m.url"
+                :href="m.url"
+                target="_blank"
+                rel="noopener"
+                class="text-[13px] font-medium hover:text-brand"
+                >{{ m.title }}</a
+              >
+              <p v-else class="text-[13px] font-medium">{{ m.title }}</p>
+              <p v-if="m.summary" class="mt-0.5 line-clamp-2 text-[11px] text-muted">{{ m.summary }}</p>
+              <p class="mt-0.5 text-[11px] text-muted">
+                {{ m.source_account || '公众号' }}<span v-if="m.published_at"> · {{ m.published_at }}</span>
+                · 检索词「{{ m.keyword }}」
+                <span v-if="m.topic_id" class="ml-1 text-ok">已转选题</span>
+              </p>
+            </div>
+            <div class="flex shrink-0 gap-1">
+              <button
+                class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                @click="matToTopic(m)"
+              >
+                转选题
+              </button>
+              <button
+                class="rounded border border-line px-2 py-1 text-[11px] hover:text-danger"
+                @click="removeMat(m)"
+              >
+                删
+              </button>
+            </div>
+          </li>
+        </ul>
+
+        <Pagination :pagination="matPaging" @change="(p) => loadMaterials(p.page, p.perPage)" />
+      </div>
+    </template>
+
+    <!-- ============ 选题池 ============ -->
+    <template v-else>
     <div class="mb-4 flex flex-wrap items-center gap-2">
       <button
         v-for="t in TABS"
@@ -265,6 +506,12 @@ onMounted(() => load())
             </button>
             <button
               class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+              @click="useKeyword(it.title)"
+            >
+              补搜素材
+            </button>
+            <button
+              class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
               @click="toWorkspace(it)"
             >
               去写
@@ -288,6 +535,7 @@ onMounted(() => load())
 
       <Pagination :pagination="paging" @change="onPagingChange" />
     </div>
+    </template>
 
     <p v-if="toast" class="mt-3 text-[12px] text-danger">{{ toast }}</p>
   </PageShell>

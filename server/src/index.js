@@ -9,6 +9,7 @@ import hotspotsRoutes from './routes/hotspots.js'
 import topicsRoutes from './routes/topics.js'
 import draftsRoutes from './routes/drafts.js'
 import accountsRoutes from './routes/accounts.js'
+import materialsRoutes from './routes/materials.js'
 import { runAll } from './collector.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -39,6 +40,7 @@ app.use('/api/hotspots', hotspotsRoutes)
 app.use('/api/topics', topicsRoutes)
 app.use('/api/drafts', draftsRoutes)
 app.use('/api/accounts', accountsRoutes)
+app.use('/api/materials', materialsRoutes)
 app.get('/api/collect/run', async (req, res) => {
   res.json({ ok: true, data: await runAll() })
 })

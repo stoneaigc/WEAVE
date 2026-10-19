@@ -50,6 +50,13 @@ export const api = {
   aiSuggestTopics: (count = 30) => post('/topics/ai-suggest', { count }),
   adoptSuggestions: (items) => post('/topics/ai-suggest/adopt', { items }),
 
+  searchMaterials: (payload) => post('/materials/search', payload),
+  getMaterials: (params = {}) => request(`/materials${qs(params)}`),
+  getMaterialStatus: () => request('/materials/status'),
+  materialToTopic: (id) => post(`/materials/${id}/to-topic`),
+  materialsBatchToTopics: (ids) => post('/materials/batch-to-topics', { ids }),
+  deleteMaterial: (id) => del(`/materials/${id}`),
+
   getPlatforms: () => request('/drafts/platforms'),
   getDrafts: (params = {}) => request(`/drafts${qs(params)}`),
   getDraft: (id) => request(`/drafts/${id}`),

@@ -33,7 +33,8 @@ router.get('/', (req, res) => {
   }
   if (origin === 'hot') where.push('from_hot = 1')
   if (origin === 'monitor') where.push('from_monitor = 1')
-  if (origin === 'manual') where.push('from_hot = 0 AND from_monitor = 0')
+  if (origin === 'material') where.push('from_material = 1')
+  if (origin === 'manual') where.push('from_hot = 0 AND from_monitor = 0 AND from_material = 0')
   if (q) {
     where.push('(title LIKE ? OR summary LIKE ? OR note LIKE ?)')
     params.push(`%${q}%`, `%${q}%`, `%${q}%`)
@@ -41,7 +42,7 @@ router.get('/', (req, res) => {
 
   const { items, pagination } = paginate(db, {
     select:
-      'id, hotspot_id, title, platform, summary, url, status, from_hot, from_monitor, note, created_at, updated_at',
+      'id, hotspot_id, title, platform, summary, url, status, from_hot, from_monitor, from_material, note, created_at, updated_at',
     from: 'topics',
     where,
     params,

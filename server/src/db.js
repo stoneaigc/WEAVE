@@ -64,6 +64,23 @@ CREATE TABLE IF NOT EXISTS topics (
   updated_at      TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
+-- 素材区（FR-08 B 类按需补搜）：关键词触发的微信文章检索结果，
+-- 刻意不写 hotspots —— 否则会污染自动采集轮的热度榜排序
+CREATE TABLE IF NOT EXISTS materials (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  keyword       TEXT NOT NULL,
+  title         TEXT NOT NULL,
+  url           TEXT,
+  summary       TEXT,
+  source_account TEXT,
+  published_at  TEXT,
+  content_hash  TEXT NOT NULL,
+  used          INTEGER NOT NULL DEFAULT 0,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_materials_hash ON materials(content_hash);
+CREATE INDEX IF NOT EXISTS idx_materials_keyword ON materials(keyword);
+
 CREATE TABLE IF NOT EXISTS drafts (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   topic_id   INTEGER,
@@ -159,6 +176,8 @@ function migrate() {
   const topicCols = colsOf('topics')
   if (!topicCols.includes('hotspot_id')) db.exec('ALTER TABLE topics ADD COLUMN hotspot_id INTEGER')
   if (!topicCols.includes('note')) db.exec('ALTER TABLE topics ADD COLUMN note TEXT')
+  // 素材区转来的选题（FR-08），与「热点转来 / 诊断转来」并列，便于按来源筛选
+  if (!topicCols.includes('from_material')) db.exec('ALTER TABLE topics ADD COLUMN from_material INTEGER NOT NULL DEFAULT 0')
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_topics_hotspot ON topics(hotspot_id) WHERE hotspot_id IS NOT NULL')
 
   // 成稿：记录生成耗时与模型，便于统计 AI 实际使用量
@@ -170,6 +189,11 @@ function migrate() {
 
   // 自定义源（FR-07）：builtin=1 的是内置源（不可删）；声明式配置复用已有的 parser_json 列
   if (!srcCols.includes('builtin')) db.exec('ALTER TABLE sources ADD COLUMN builtin INTEGER NOT NULL DEFAULT 0')
+
+  // 素材区（FR-08）：topic_id 记录「转选题」的去重依据；used 标记已引用
+  const matCols = colsOf('materials')
+  if (!matCols.includes('topic_id')) db.exec('ALTER TABLE materials ADD COLUMN topic_id INTEGER')
+  if (!matCols.includes('used')) db.exec('ALTER TABLE materials ADD COLUMN used INTEGER NOT NULL DEFAULT 0')
 
   // 账号：手动标记「疑似限流 / 违规」，作为预警规则的第四条来源（FR-14）
   const accCols = colsOf('accounts')
