@@ -47,10 +47,133 @@ async function runOne(key) {
 
 async function toggle(s) {
   try {
-    await fetch(`/api/hotspots/sources/${s.key}/toggle`, { method: 'POST' })
+    await api.toggleSource(s.key)
     await load()
   } catch (e) {
     toast.value = `切换失败：${e.message}`
+  }
+}
+
+/* ---------- 自定义源（FR-07） ---------- */
+
+const formOpen = ref(false)
+const editingKey = ref('')
+const testing = ref(false)
+const submitting = ref(false)
+const testResult = ref(null)
+
+const blankForm = () => ({
+  name: '',
+  platform: '',
+  endpoint: '',
+  items_path: '',
+  title_field: '',
+  heat_field: '',
+  url_field: '',
+  summary_field: '',
+  heat_kind: 'value'
+})
+const form = ref(blankForm())
+
+function configOf() {
+  const f = form.value
+  return {
+    items_path: f.items_path,
+    title_field: f.title_field,
+    heat_field: f.heat_field,
+    url_field: f.url_field,
+    summary_field: f.summary_field,
+    heat_kind: f.heat_kind
+  }
+}
+
+function openCreate() {
+  form.value = blankForm()
+  editingKey.value = ''
+  testResult.value = null
+  formOpen.value = true
+}
+
+function openEdit(s) {
+  let cfg = {}
+  try {
+    cfg = JSON.parse(s.parser_json || '{}')
+  } catch {
+    cfg = {}
+  }
+  form.value = {
+    name: s.name,
+    platform: s.platform,
+    endpoint: s.endpoint || '',
+    items_path: cfg.items_path || '',
+    title_field: cfg.title_field || '',
+    heat_field: cfg.heat_field || '',
+    url_field: cfg.url_field || '',
+    summary_field: cfg.summary_field || '',
+    heat_kind: cfg.heat_kind || 'value'
+  }
+  editingKey.value = s.key
+  testResult.value = null
+  formOpen.value = true
+}
+
+function closeForm() {
+  formOpen.value = false
+  editingKey.value = ''
+  testResult.value = null
+}
+
+/** 试采只解析不落库，先确认填对了再保存，免得存一堆废源 */
+async function testOne() {
+  testing.value = true
+  testResult.value = null
+  try {
+    const r = await api.testSource({ url: form.value.endpoint, config: configOf() })
+    testResult.value = { ok: true, message: r.message, preview: r.data.preview, count: r.data.count }
+  } catch (e) {
+    testResult.value = { ok: false, message: e.message }
+  } finally {
+    testing.value = false
+  }
+}
+
+async function submit() {
+  submitting.value = true
+  try {
+    if (editingKey.value) {
+      const r = await api.updateSource(editingKey.value, {
+        name: form.value.name,
+        platform: form.value.platform,
+        endpoint: form.value.endpoint,
+        config: configOf()
+      })
+      toast.value = r.message
+    } else {
+      const r = await api.createSource({
+        name: form.value.name,
+        platform: form.value.platform,
+        endpoint: form.value.endpoint,
+        config: configOf()
+      })
+      toast.value = r.message
+    }
+    closeForm()
+    await load()
+  } catch (e) {
+    toast.value = `保存失败：${e.message}`
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function removeSource(s) {
+  if (!confirm(`删除「${s.name}」？它采来的 ${s.item_count} 条热点会一起清掉。`)) return
+  try {
+    const r = await api.deleteSource(s.key)
+    toast.value = `${r.message}（清理 ${r.data.removedHotspots} 条热点）`
+    await load()
+  } catch (e) {
+    toast.value = `删除失败：${e.message}`
   }
 }
 
@@ -60,16 +183,73 @@ onMounted(load)
 <template>
   <PageShell
     title="数据源"
-    desc="7 个定档源，有风控的一律不接。单源连续失败 3 次自动熔断 30 分钟。"
+    desc="7 个定档源，有风控的一律不接。单源连续失败 3 次自动熔断 30 分钟；想盯的榜不在里面就自己加一个。"
     step="FR-01 / FR-07 · Step 4"
   >
-    <div v-if="lastRun" class="mb-4 rounded-xl border border-line bg-white p-4">
+    <div v-if="lastRun" class="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-white p-4">
       <p class="text-[13px]">
         上次采集：
         <b>{{ lastRun.okCount }}/{{ lastRun.total }}</b> 源成功 · {{ lastRun.itemCount }} 条 · 耗时
         {{ lastRun.costMs }}ms
         <span class="ml-1 text-[11px] text-muted">{{ lastRun.finishedAt }}</span>
       </p>
+      <button
+        class="ml-auto rounded-lg border border-line px-3 py-1.5 text-[12px] hover:border-brand hover:text-brand"
+        @click="openCreate"
+      >
+        + 新增数据源
+      </button>
+    </div>
+
+    <!-- 自定义源表单 -->
+    <div v-if="formOpen" class="mb-4 rounded-xl border border-brand/40 bg-white p-4">
+      <p class="mb-3 text-[13px] font-medium">{{ editingKey ? '编辑数据源' : '新增自定义数据源' }}</p>
+      <div class="grid gap-2 sm:grid-cols-3">
+        <input v-model="form.name" placeholder="源名称，如「少数派热榜」" class="rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand" />
+        <input v-model="form.platform" placeholder="平台标签，如「少数派」" class="rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand" />
+        <input v-model="form.endpoint" placeholder="接口地址 https://…" class="rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand" />
+        <input v-model="form.items_path" placeholder="列表路径，如 data.list" class="rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand" />
+        <input v-model="form.title_field" placeholder="标题字段，如 title" class="rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand" />
+        <input v-model="form.heat_field" placeholder="热度字段，如 hot_value" class="rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand" />
+        <input v-model="form.url_field" placeholder="链接字段（选填）" class="rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand" />
+        <input v-model="form.summary_field" placeholder="摘要字段（选填）" class="rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand" />
+        <select v-model="form.heat_kind" class="rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand">
+          <option value="value">热度口径：数值</option>
+          <option value="rank">热度口径：排名序（只有榜位时选这个）</option>
+        </select>
+      </div>
+
+      <div class="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          class="rounded-lg border border-line px-3 py-1.5 text-[12px] hover:border-brand hover:text-brand disabled:opacity-50"
+          :disabled="testing || !form.endpoint"
+          @click="testOne"
+        >
+          {{ testing ? '试采中…' : '试采一次' }}
+        </button>
+        <button
+          class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+          :disabled="submitting"
+          @click="submit"
+        >
+          {{ submitting ? '保存中' : '保存' }}
+        </button>
+        <button class="rounded-lg border border-line px-3 py-1.5 text-[12px]" @click="closeForm">取消</button>
+        <span class="text-[11px] text-muted">只支持返回 JSON 的接口；路径用点号，如 data.list[0].items</span>
+      </div>
+
+      <div v-if="testResult" class="mt-3 rounded-lg border border-line bg-canvas p-3">
+        <p class="text-[12px]" :class="testResult.ok ? 'text-ok' : 'text-danger'">
+          {{ testResult.ok ? testResult.message : `试采失败：${testResult.message}` }}
+        </p>
+        <ul v-if="testResult.preview" class="mt-2 flex flex-col gap-0.5">
+          <li v-for="(p, i) in testResult.preview" :key="i" class="truncate text-[11px] text-muted">
+            {{ i + 1 }}. {{ p.title }}
+            <span v-if="p.heat_raw">· {{ p.heat_raw }}</span>
+            <span v-else-if="p.rank">· 第 {{ p.rank }} 位</span>
+          </li>
+        </ul>
+      </div>
     </div>
 
     <div class="overflow-hidden rounded-xl border border-line bg-white">
@@ -86,7 +266,15 @@ onMounted(load)
         <tbody class="divide-y divide-line">
           <tr v-for="s in sources" :key="s.key">
             <td class="px-4 py-2.5">
-              <p class="font-medium">{{ s.name }}</p>
+              <p class="font-medium">
+                {{ s.name }}
+                <span
+                  class="ml-1 rounded px-1 py-0.5 text-[10px]"
+                  :class="s.builtin ? 'bg-canvas text-muted' : 'bg-brand/10 text-brand'"
+                >
+                  {{ s.builtin ? '内置' : '自定义' }}
+                </span>
+              </p>
               <p class="text-[11px] text-muted">{{ s.platform }} · {{ s.key }}</p>
             </td>
             <td class="px-4 py-2.5">
@@ -100,7 +288,7 @@ onMounted(load)
             </td>
             <td class="px-4 py-2.5">{{ s.item_count }}</td>
             <td class="px-4 py-2.5 text-[12px] text-muted">{{ s.last_fetched_at || '—' }}</td>
-            <td class="px-4 py-2.5 text-right">
+            <td class="px-4 py-2.5 text-right whitespace-nowrap">
               <button
                 class="rounded-lg border border-line px-2.5 py-1 text-[12px] hover:border-brand hover:text-brand disabled:opacity-50"
                 :disabled="busyKey === s.key"
@@ -114,6 +302,20 @@ onMounted(load)
               >
                 {{ s.enabled ? '停用' : '启用' }}
               </button>
+              <template v-if="!s.builtin">
+                <button
+                  class="ml-2 rounded-lg border border-line px-2.5 py-1 text-[12px] hover:border-brand hover:text-brand"
+                  @click="openEdit(s)"
+                >
+                  编辑
+                </button>
+                <button
+                  class="ml-2 rounded-lg border border-line px-2.5 py-1 text-[12px] hover:border-danger hover:text-danger"
+                  @click="removeSource(s)"
+                >
+                  删除
+                </button>
+              </template>
             </td>
           </tr>
         </tbody>

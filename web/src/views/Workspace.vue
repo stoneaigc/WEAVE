@@ -27,6 +27,18 @@ const adapting = ref(false)
 const toast = ref('')
 const versions = ref([])
 
+// AI 调优（FR-04）：直接作用于编辑器里的正文，改前留一份快照可撤销
+const REFINE_OPS = [
+  { key: 'shorten', label: '缩短', hint: '压到 400 字左右，保留骨架' },
+  { key: 'expand', label: '扩写', hint: '扩到 1200+ 字，补细节和反例' },
+  { key: 'reangle', label: '换角度', hint: '换切入视角重写，结论不变' },
+  { key: 'adddata', label: '加数据', hint: '补数据口径与来源建议（不编数字）' }
+]
+const refining = ref('')
+const lastBody = ref('')
+const reangleOpen = ref(false)
+const reangleText = ref('')
+
 // 标签是滑窗切出来的，难免有不合意的，所以适配文案整体开放编辑
 const editingPlatform = ref('')
 const editText = ref('')
@@ -116,6 +128,48 @@ async function save() {
   } finally {
     saving.value = false
   }
+}
+
+/**
+ * 调优走的是「编辑器里的当前正文」，哪怕还没保存也能调。
+ * 已落库的成稿会被服务端同步更新并清掉旧适配版（正文变了，旧文案不能用）。
+ */
+async function refine(op, extra = '') {
+  if (!body.value.trim()) {
+    toast.value = '没有正文可以调优'
+    return
+  }
+  refining.value = op
+  toast.value = 'AI 调优中，通常 10 秒左右…'
+  try {
+    const { data } = await api.refineDraft({
+      draft_id: draftId.value,
+      title: title.value,
+      body: body.value,
+      op,
+      extra
+    })
+    lastBody.value = body.value
+    body.value = data.body
+    versions.value = []
+    reangleOpen.value = false
+    reangleText.value = ''
+    toast.value =
+      `${data.message}（目标 ${data.target}）` +
+      (data.saved ? '；旧适配版已失效，请重新适配' : '；尚未入库，记得点「保存成稿」')
+  } catch (e) {
+    toast.value = `调优失败：${e.message}`
+  } finally {
+    refining.value = ''
+  }
+}
+
+/** 只回滚编辑器内容；已入库的话需要再点一次保存 */
+function undoRefine() {
+  if (!lastBody.value) return
+  body.value = lastBody.value
+  lastBody.value = ''
+  toast.value = '已撤销上一次调优' + (draftId.value ? '，点「保存成稿」写回库里' : '')
 }
 
 async function adaptOne(p) {
@@ -272,6 +326,45 @@ onMounted(async () => {
             导出 .md
           </button>
           <span class="ml-auto text-[12px] text-muted">{{ wordCount }} 字</span>
+        </div>
+
+        <!-- AI 调优（FR-04） -->
+        <div class="mb-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+          <span class="text-[11px] text-muted">AI 调优</span>
+          <button
+            v-for="op in REFINE_OPS"
+            :key="op.key"
+            class="rounded-lg border border-line px-2.5 py-1 text-[11px] disabled:opacity-50"
+            :class="reangleOpen && op.key === 'reangle' ? 'border-brand text-brand' : 'hover:border-brand hover:text-brand'"
+            :disabled="!aiReady || !!refining || !body.trim()"
+            :title="op.hint"
+            @click="op.key === 'reangle' ? (reangleOpen = !reangleOpen) : refine(op.key)"
+          >
+            {{ refining === op.key ? '处理中…' : op.label }}
+          </button>
+          <button
+            v-if="lastBody"
+            class="rounded-lg border border-line px-2.5 py-1 text-[11px] hover:border-warn hover:text-warn"
+            @click="undoRefine"
+          >
+            撤销调优
+          </button>
+          <span class="ml-auto text-[11px] text-muted">改的是编辑器里的当前正文</span>
+        </div>
+        <div v-if="reangleOpen" class="mb-3 flex gap-2">
+          <input
+            v-model="reangleText"
+            placeholder="想换成什么角度？留空则由 AI 自选"
+            class="flex-1 rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand"
+            @keyup.enter="refine('reangle', reangleText)"
+          />
+          <button
+            class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+            :disabled="!!refining"
+            @click="refine('reangle', reangleText)"
+          >
+            执行
+          </button>
         </div>
 
         <p v-if="!aiReady" class="mb-3 text-[12px] text-warn">

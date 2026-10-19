@@ -150,6 +150,8 @@ function migrate() {
   if (!srcCols.includes('key')) db.exec('ALTER TABLE sources ADD COLUMN key TEXT')
   const hotCols = colsOf('hotspots')
   if (!hotCols.includes('source_key')) db.exec('ALTER TABLE hotspots ADD COLUMN source_key TEXT')
+  // 排名序：百度这类源没有原生热度值，只有榜位，热度列应该显示「#N」而不是换算出来的假数字
+  if (!hotCols.includes('rank_no')) db.exec('ALTER TABLE hotspots ADD COLUMN rank_no INTEGER')
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_key ON sources(key)')
   db.exec('CREATE INDEX IF NOT EXISTS idx_hotspots_source ON hotspots(source_key)')
 
@@ -165,6 +167,9 @@ function migrate() {
   if (!draftCols.includes('cost_ms')) db.exec('ALTER TABLE drafts ADD COLUMN cost_ms INTEGER')
   if (!draftCols.includes('word_count')) db.exec('ALTER TABLE drafts ADD COLUMN word_count INTEGER')
   if (!draftCols.includes('ai_generated')) db.exec('ALTER TABLE drafts ADD COLUMN ai_generated INTEGER NOT NULL DEFAULT 0')
+
+  // 自定义源（FR-07）：builtin=1 的是内置源（不可删）；声明式配置复用已有的 parser_json 列
+  if (!srcCols.includes('builtin')) db.exec('ALTER TABLE sources ADD COLUMN builtin INTEGER NOT NULL DEFAULT 0')
 
   // 账号：手动标记「疑似限流 / 违规」，作为预警规则的第四条来源（FR-14）
   const accCols = colsOf('accounts')

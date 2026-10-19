@@ -27,3 +27,7 @@ Thumbs.db
 # 走查产物：截图与导出样例不进仓库
 tools/walkthrough/*.png
 tools/walkthrough/export-*.md
+
+# 走查产物：截图与导出样例不进仓库
+tools/walkthrough/*.png
+tools/walkthrough/export-*.md

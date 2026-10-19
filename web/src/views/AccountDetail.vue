@@ -72,7 +72,32 @@ async function load() {
   }
 }
 
+/**
+ * FR-10 减摩擦：和上期差 5 倍以上，八成是多打或漏打一个 0。
+ * 健康分是拿自己和自己比，录错一期会把后面几期的基线全带歪，所以拦一下。
+ */
+function wildDiffs() {
+  const last = metrics.value[metrics.value.length - 1]
+  if (!last) return []
+  const checks = [
+    ['主指标', Number(form.value.value), Number(last.value)],
+    ['互动数', Number(form.value.interactions), Number(last.interactions)],
+    ['粉丝总数', Number(form.value.fans_total), Number(last.fans_total)]
+  ]
+  const out = []
+  for (const [label, cur, prev] of checks) {
+    if (!cur || !prev) continue
+    const r = cur / prev
+    if (r > 5 || r < 0.2) out.push(`${label}：上期 ${prev} → 本期 ${cur}`)
+  }
+  return out
+}
+
 async function saveMetrics() {
+  const wild = wildDiffs()
+  if (wild.length && !confirm(`本期和上一期差了 5 倍以上，确认不是手滑多打/少打一个 0？\n\n${wild.join('\n')}`)) {
+    return
+  }
   saving.value = true
   try {
     await api.saveMetrics(id, form.value)
@@ -323,6 +348,10 @@ onMounted(load)
             placeholder="本期发文数"
             class="mb-3 w-full rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand"
           />
+          <p v-if="wildDiffs().length" class="mb-2 text-[11px] leading-relaxed text-warn">
+            与上一期差 5 倍以上，保存时会再确认一次：
+            <span v-for="(w, i) in wildDiffs()" :key="i" class="block">{{ w }}</span>
+          </p>
           <button
             class="w-full rounded-lg bg-brand py-2 text-[13px] text-white disabled:opacity-50"
             :disabled="saving"

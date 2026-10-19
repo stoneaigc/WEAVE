@@ -183,6 +183,123 @@ router.post('/generate', async (req, res) => {
   }
 })
 
+/**
+ * 成稿调优的四种操作（FR-04）。
+ * 「加数据」刻意不要求模型编数字——系统提示词里明确禁止编造数据，
+ * 所以这里让模型给出数据口径与来源建议，精确值留占位符由作者核实。
+ */
+const REFINE_OPS = {
+  shorten: {
+    label: '缩短',
+    target: '380-480 字',
+    instruct:
+      `把文章压缩到 380-480 字。\n` +
+      `保留：痛点场景、一句话方法论、3 步操作、收尾记忆点。\n` +
+      `砍掉：重复表述、修饰性形容、次要例子。不得新增任何新信息，不要写小标题。`
+  },
+  expand: {
+    label: '扩写',
+    target: '1200-1400 字',
+    instruct:
+      `把文章扩写到 1200-1400 字。\n` +
+      `扩什么：把场景写具体（谁、在什么场合、卡在哪一步）、把 3 步操作每一步的动手细节写足、补一个反例（这样做为什么会翻车）。\n` +
+      `不要：不要加新观点、不要写小标题、不要注水重复。`
+  },
+  reangle: {
+    label: '换角度',
+    target: '与原文相当',
+    instruct:
+      `换一个切入角度重写这篇文章，核心结论不变。\n` +
+      `换法：把开头场景换成另一类读者的处境，或把叙述顺序改成「先给结论再讲为什么」，或把视角从「我教你」换成「我也踩过这个坑」。\n` +
+      `字数与原文相当，仍不写小标题。`
+  },
+  adddata: {
+    label: '加数据',
+    target: '略长于原文',
+    instruct:
+      `在这篇文章需要说服力但只有断言的地方，补上数据支撑。\n` +
+      `硬性要求：绝对不要编造精确数字、公司名、机构名。\n` +
+      `正确做法：给出「该补什么口径的数据」和「去哪类来源可查证」，并在正文中以占位形式写出，例如：\n` +
+      `「〔待补：2025 年国内该类工具的使用率，建议查 XXX 年度报告〕」。\n` +
+      `其余文字尽量不变。`
+  }
+}
+
+/**
+ * 调优：可以对编辑器里未保存的正文直接操作（draft_id 为空时不落库）。
+ * 落库时同时清掉旧适配版——正文变了，旧平台文案必须重新生成。
+ */
+router.post('/refine', async (req, res) => {
+  const op = String(req.body?.op || '')
+  const spec = REFINE_OPS[op]
+  if (!spec) {
+    return res.status(400).json({ ok: false, error: `不支持的操作：${op || '空'}` })
+  }
+
+  const draftId = Number(req.body?.draft_id) || null
+  let title = String(req.body?.title || '').trim()
+  let body = String(req.body?.body || '')
+
+  if (draftId) {
+    const d = db.prepare('SELECT id, title, body FROM drafts WHERE id = ?').get(draftId)
+    if (!d) return res.status(404).json({ ok: false, error: '成稿不存在' })
+    title = d.title
+    if (!body.trim()) body = d.body || ''
+  }
+  if (!body.trim()) return res.status(400).json({ ok: false, error: '没有可调优的正文' })
+
+  const extra = String(req.body?.extra || '').trim()
+
+  try {
+    const r = await chatComplete({
+      kind: 'draft',
+      messages: [
+        {
+          role: 'user',
+          content:
+            `你是公众号「三石AIGC」的作者，风格口语化。下面是一篇已写好的文章，请按要求改写。\n\n` +
+            `标题：${title}\n\n原文：\n${body}\n\n` +
+            `改写要求：\n${spec.instruct}\n` +
+            (extra ? `补充要求：${extra}\n` : '') +
+            `\n保留原有风格约束：不要写小标题，不要「首先/其次/最后」，不要分点罗列。\n` +
+            `直接输出改写后的正文，不要任何说明。`
+        }
+      ],
+      temperature: 0.8,
+      maxTokens: 3000
+    })
+
+    let content = String(r.content || '').trim()
+    content = content.replace(/^(好的|当然|以下是|改写后|这是).{0,40}?[：:]\s*/i, '').trim()
+    if (!content) return res.status(502).json({ ok: false, error: '模型返回空内容，请重试' })
+
+    if (draftId) {
+      db.prepare(
+        `UPDATE drafts SET body = ?, word_count = ?, ai_generated = 1, model = ?, cost_ms = ?,
+         updated_at = datetime('now','localtime') WHERE id = ?`
+      ).run(content, content.length, r.model, r.costMs, draftId)
+      db.prepare('DELETE FROM draft_versions WHERE draft_id = ?').run(draftId)
+    }
+
+    res.json({
+      ok: true,
+      data: {
+        op,
+        label: spec.label,
+        target: spec.target,
+        body: content,
+        wordCount: content.length,
+        costMs: r.costMs,
+        model: r.model,
+        saved: !!draftId
+      },
+      message: `${spec.label}完成：${content.length} 字，耗时 ${(r.costMs / 1000).toFixed(1)}s`
+    })
+  } catch (e) {
+    res.status(500).json({ ok: false, error: String(e.message || e) })
+  }
+})
+
 router.put('/:id', (req, res) => {
   const id = Number(req.params.id)
   const row = db.prepare('SELECT id FROM drafts WHERE id = ?').get(id)

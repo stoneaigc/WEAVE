@@ -34,6 +34,10 @@ export const api = {
   getRising: (params = {}) => request(`/hotspots/rising${qs(params)}`),
   collect: (key = '') => post('/hotspots/collect', { key }),
   toggleSource: (key) => post(`/hotspots/sources/${encodeURIComponent(key)}/toggle`),
+  testSource: (payload) => post('/hotspots/sources/test', payload),
+  createSource: (payload) => post('/hotspots/sources', payload),
+  updateSource: (key, payload) => put(`/hotspots/sources/${encodeURIComponent(key)}`, payload),
+  deleteSource: (key) => del(`/hotspots/sources/${encodeURIComponent(key)}`),
   getCollectStatus: () => request('/hotspots/collect/status'),
 
   getTopics: (params = {}) => request(`/topics${qs(params)}`),
@@ -56,6 +60,7 @@ export const api = {
   deleteDraft: (id) => del(`/drafts/${id}`),
   adaptDraft: (id, platform) => post(`/drafts/${id}/adapt`, { platform }),
   adaptAll: (id) => post(`/drafts/${id}/adapt-all`),
+  refineDraft: (payload) => post('/drafts/refine', payload),
   updateDraftVersion: (id, platform, body) => put(`/drafts/${id}/versions/${platform}`, { body }),
   removeDraftVersion: (id, platform) => del(`/drafts/${id}/versions/${platform}`),
   publishDraft: (id, platform) => post(`/drafts/${id}/publish/${platform}`),

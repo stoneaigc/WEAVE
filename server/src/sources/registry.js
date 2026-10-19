@@ -53,13 +53,16 @@ export const SOURCES = [
     platform: '百度',
     name: '百度热搜（实时榜）',
     url: 'https://top.baidu.com/api/board?platform=wise&tab=realtime',
-    note: '无原生热度值，heat 由排名换算',
+    note: '无原生热度值，看板显示排名序',
+    // 百度只给榜位不给热度，硬换算出来的数字是假的，UI 必须按排名序显示
+    heat_kind: 'rank',
     parse(res) {
       const j = safeJson(res.text)
       const list = j?.data?.cards?.[0]?.content?.[0]?.content ?? []
-      return list.map((x) => ({
+      return list.map((x, i) => ({
         title: x.word || x.query,
         heat_raw: x.isTop ? 10000 : Math.max(0, 1000 - (Number(x.index) || 0) * 10),
+        rank: i + 1,
         url: x.url || `https://www.baidu.com/s?wd=${encodeURIComponent(x.word || '')}`
       }))
     }

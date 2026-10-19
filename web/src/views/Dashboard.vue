@@ -106,6 +106,11 @@ function humanHeat(v) {
   return String(n)
 }
 
+/** 百度这类源只给榜位：显示排名序比显示换算出来的假热度诚实 */
+function rankLabel(it) {
+  return it.rank_no ? `第 ${it.rank_no} 位` : humanHeat(it.heat_raw)
+}
+
 onMounted(async () => {
   await Promise.all([load(), loadRising()])
 })
@@ -213,7 +218,12 @@ onMounted(async () => {
               <div class="h-1.5 w-full overflow-hidden rounded bg-line">
                 <div class="h-full bg-brand" :style="{ width: it.heat_norm + '%' }" />
               </div>
-              <p class="mt-1 text-[11px] text-muted">{{ humanHeat(it.heat_raw) }}</p>
+              <p
+                class="mt-1 text-[11px] text-muted"
+                :title="it.heat_kind === 'rank' ? '该源没有原生热度值，这里显示的是榜位排名序' : ''"
+              >
+                {{ it.heat_kind === 'rank' ? rankLabel(it) : humanHeat(it.heat_raw) }}
+              </p>
             </div>
             <button
               class="shrink-0 rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
