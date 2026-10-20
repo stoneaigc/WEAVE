@@ -9,6 +9,12 @@ import Pagination from '../components/Pagination.vue'
 const DEFAULT_PAGING = { page: 1, perPage: 20, total: 0, totalPages: 1, from: 0, to: 0 }
 const { toast, notify } = useToast()
 
+/**
+ * 并发守卫：翻页/筛选会连发请求，响应不一定按序回来。
+ * 只认最后一次发起的那一个，其余直接丢弃，否则列表内容会和当前页码对不上。
+ */
+let loadSeq = 0
+
 // 时间范围对应后端新增的 window 参数：''=后端缺省，数字=最近 N 小时，'all'=不限
 const WINDOWS = [
   { key: '24', label: '最近 24 小时' },
@@ -40,10 +46,38 @@ const windowLabel = computed(() => {
 
 const platformList = computed(() => byPlatform.value.map((p) => p.platform))
 
+/**
+ * 排序项跟着筛选状态走。
+ *
+ * 「按原始值」只在锁定了单一平台时才给：跨源时它毫无意义——
+ * 抖音的 heat_raw 是真实播放量（千万级），百度的 heat_raw 是拿榜位反推出来的假值，
+ * 混在一起排等于拿两个世界的数字比大小，又和右栏那句「为什么要归一化」自相矛盾。
+ * 没锁平台时用「按最新采集」补位，保证下拉里始终有两个以上可选项，不出现只有一个选项的假下拉。
+ */
+/**
+ * 筛选态的两个要求：
+ * 1. 不能只靠颜色 conveys 状态——选中项是「实心填充」，未选中是「描边」，
+ *    灰度打印或色觉障碍下靠明度差也能分辨，同时补了 aria-pressed 给读屏。
+ * 2. 选中项的白字必须压在 --color-brand-ink 上（4.97:1）。
+ *    原本用的浅品牌红 #e2533b 配白字只有 3.79:1，达不到 AA。
+ */
+const chipOn = 'border-brand-ink bg-brand-ink font-medium text-white'
+const chipOff = 'border-line text-muted hover:border-brand-ink hover:text-brand-ink'
+
+const sortOptions = computed(() => {
+  const list = [
+    { value: 'norm', label: '按归一热度' },
+    { value: 'recent', label: '按最新采集' }
+  ]
+  if (platform.value) list.push({ value: 'raw', label: '按本源原始值' })
+  return list
+})
+
 /** 首次加载不传 window，用后端缺省口径；用户手动切换后才显式传值 */
 const windowParam = () => (winExplicit.value ? win.value : undefined)
 
 async function load(page = paging.value.page, perPage = paging.value.perPage) {
+  const seq = ++loadSeq
   loading.value = true
   try {
     const { data } = await api.getHotspots({
@@ -54,15 +88,17 @@ async function load(page = paging.value.page, perPage = paging.value.perPage) {
       perPage,
       window: windowParam()
     })
+    if (seq !== loadSeq) return
     items.value = data.items
     paging.value = data.pagination
     stats.value = data.stats
     byPlatform.value = data.byPlatform
     windowInfo.value = data.window || null
   } catch (e) {
+    if (seq !== loadSeq) return
     notify(`加载失败：${e.message}`, 'error')
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
@@ -111,6 +147,11 @@ async function collect() {
 
 function pick(p) {
   platform.value = platform.value === p ? '' : p
+  // 回到「全部」后原始值排序失效，直接改回去并说明原因，不默默留一个自相矛盾的状态
+  if (!platform.value && sort.value === 'raw') {
+    sort.value = 'norm'
+    notify('已切回全部：原始值不能跨源比较，排序切回归一热度')
+  }
   load(1)
 }
 
@@ -140,9 +181,13 @@ function humanHeat(v) {
   return String(n)
 }
 
-/** 百度这类源只给榜位：显示排名序比显示换算出来的假热度诚实 */
+/**
+ * 百度这类源只给榜位：显示排名序比显示换算出来的假热度诚实。
+ * 名次为空说明这一轮它已经下榜了——此时更不能退回 heat_raw，
+ * 那个数是拿榜位反推出来的，本来就是个假值。
+ */
 function rankLabel(it) {
-  return it.rank_no ? `第 ${it.rank_no} 位` : humanHeat(it.heat_raw)
+  return it.rank_no ? `第 ${it.rank_no} 位` : '已下榜'
 }
 
 onMounted(async () => {
@@ -162,7 +207,7 @@ onMounted(async () => {
         <p class="text-[12px] text-muted">热点总量</p>
         <p class="mt-1 text-[22px] font-semibold">{{ stats.total }}</p>
         <!-- 后端回传的口径照实显示，避免用户以为看的是全量 -->
-        <p v-if="windowLabel" class="mt-0.5 text-[11px] text-muted">口径：{{ windowLabel }}内刷新过</p>
+        <p v-if="windowLabel" class="mt-0.5 text-[12px] text-muted">口径：{{ windowLabel }}内刷新过</p>
       </div>
       <div class="rounded-xl border border-line bg-white p-4">
         <p class="text-[12px] text-muted">覆盖平台 / 源</p>
@@ -178,7 +223,7 @@ onMounted(async () => {
           <p class="mt-1 text-[13px] font-medium">约 1 秒完成</p>
         </div>
         <button
-          class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+          class="rounded-lg bg-brand-ink px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
           :disabled="collecting"
           @click="collect"
         >
@@ -196,7 +241,8 @@ onMounted(async () => {
             v-for="w in WINDOWS"
             :key="w.key"
             class="rounded-lg border px-2.5 py-1 text-[12px]"
-            :class="win === w.key ? 'border-brand text-brand' : 'border-line'"
+            :class="win === w.key ? chipOn : chipOff"
+            :aria-pressed="win === w.key"
             @click="setWindow(w.key)"
           >
             {{ w.label }}
@@ -204,9 +250,11 @@ onMounted(async () => {
         </div>
 
         <div class="mb-3 flex flex-wrap items-center gap-2">
+          <span class="text-[12px] text-muted">平台</span>
           <button
             class="rounded-lg border px-2.5 py-1 text-[12px]"
-            :class="platform === '' ? 'border-brand text-brand' : 'border-line'"
+            :class="platform === '' ? chipOn : chipOff"
+            :aria-pressed="platform === ''"
             @click="pick('')"
           >
             全部
@@ -215,7 +263,8 @@ onMounted(async () => {
             v-for="p in platformList"
             :key="p"
             class="rounded-lg border px-2.5 py-1 text-[12px]"
-            :class="platform === p ? 'border-brand text-brand' : 'border-line'"
+            :class="platform === p ? chipOn : chipOff"
+            :aria-pressed="platform === p"
             @click="pick(p)"
           >
             {{ p }}
@@ -226,30 +275,53 @@ onMounted(async () => {
           <input
             v-model="keyword"
             placeholder="搜标题 / 摘要，回车"
-            class="flex-1 rounded-lg border border-line px-3 py-1.5 text-[13px] outline-none focus:border-brand"
+            aria-label="按标题或摘要搜索热点"
+            class="flex-1 rounded-lg border border-line px-3 py-1.5 text-[13px] outline-none focus:border-brand-ink"
             @keyup.enter="onSearch"
           />
           <select
             v-model="sort"
-            class="rounded-lg border border-line px-2 py-1.5 text-[12px] outline-none"
+            aria-label="列表排序方式"
+            class="rounded-lg border border-line px-2 py-1.5 text-[12px] outline-none focus:border-brand-ink"
             @change="onSortChange"
           >
-            <option value="norm">按归一热度</option>
-            <option value="raw">按原始热度</option>
+            <option v-for="o in sortOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
           </select>
         </div>
 
-        <p v-if="!items.length && !loading" class="py-8 text-center text-[13px] text-muted">
+        <!-- 顶部翻页：列表一屏放不下 20 条，翻页不该只有底部一个入口 -->
+        <Pagination :pagination="paging" compact :busy="loading" @change="onPagingChange" />
+
+        <!--
+          三态互斥：首次加载还没有任何数据才显示「加载中」，
+          一旦有数据（哪怕正在翻下一页）就继续渲染旧列表——只是变暗。
+          之前 loading 时整块 <ul> 被卸载，卡片从 ~1400px 塌到 ~60px，
+          滚动容器被强制回顶，用户点完下一页就被弹飞。
+        -->
+        <p v-if="!items.length && loading" class="py-8 text-center text-[13px] text-muted">
+          加载中…
+        </p>
+        <p v-else-if="!items.length" class="py-8 text-center text-[13px] text-muted">
           暂无数据，点右上角「立即采集」
         </p>
-        <p v-if="loading" class="py-8 text-center text-[13px] text-muted">加载中…</p>
 
-        <ul v-else class="divide-y divide-line">
-          <li v-for="(it, i) in items" :key="it.id" class="flex items-start gap-3 py-2.5">
-            <span class="mt-0.5 w-7 shrink-0 text-[12px] text-muted">
-              {{ (paging.page - 1) * paging.perPage + i + 1 }}
-            </span>
-            <span class="mt-0.5 shrink-0 rounded bg-brand/10 px-1.5 py-0.5 text-[11px] text-brand">
+        <ul
+          v-else
+          class="divide-y divide-line transition-opacity duration-150"
+          :class="loading ? 'opacity-40' : 'opacity-100'"
+        >
+          <!--
+            行内序号去掉了：列表本身就是按热度排的，热度条已经表达了相对高低，
+            再加一个序号占一列，和百度那条「第 N 位」并列时就成了三个打架的数字。
+            hover 底色只是给密集列表一个扫读落点，光标保持 default——整行不可点，
+            给 pointer 是在骗用户可以点。
+          -->
+          <li
+            v-for="it in items"
+            :key="it.id"
+            class="flex items-start gap-3 py-2.5 transition-colors hover:bg-canvas"
+          >
+            <span class="mt-0.5 shrink-0 rounded bg-brand/10 px-1.5 py-0.5 text-[12px] text-brand-ink">
               {{ it.platform }}
             </span>
             <div class="min-w-0 flex-1">
@@ -259,25 +331,25 @@ onMounted(async () => {
                 :href="safeUrl(it.url)"
                 target="_blank"
                 rel="noopener"
-                class="text-[13px] hover:text-brand"
+                class="text-[13px] hover:text-brand-ink"
                 >{{ it.title }}</a
               >
               <span v-else class="text-[13px]">{{ it.title }}</span>
-              <p v-if="it.summary" class="mt-0.5 truncate text-[11px] text-muted">{{ it.summary }}</p>
+              <p v-if="it.summary" class="mt-0.5 truncate text-[12px] text-muted">{{ it.summary }}</p>
             </div>
             <div class="w-24 shrink-0 text-right">
               <div class="h-1.5 w-full overflow-hidden rounded bg-line">
                 <div class="h-full bg-brand" :style="{ width: it.heat_norm + '%' }" />
               </div>
               <p
-                class="mt-1 text-[11px] text-muted"
+                class="mt-1 text-[12px] text-muted"
                 :title="it.heat_kind === 'rank' ? '该源没有原生热度值，这里显示的是榜位排名序' : ''"
               >
                 {{ it.heat_kind === 'rank' ? rankLabel(it) : humanHeat(it.heat_raw) }}
               </p>
             </div>
             <button
-              class="shrink-0 rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+              class="shrink-0 rounded border border-line px-2 py-1 text-[12px] hover:border-brand-ink hover:text-brand-ink"
               @click="toTopic(it)"
             >
               转选题
@@ -285,20 +357,20 @@ onMounted(async () => {
           </li>
         </ul>
 
-        <Pagination :pagination="paging" @change="onPagingChange" />
+        <Pagination :pagination="paging" :busy="loading" @change="onPagingChange" />
       </div>
 
       <!-- 右栏 -->
       <div class="flex flex-col gap-4">
         <div class="rounded-xl border border-line bg-white p-4">
           <p class="mb-1 text-[13px] font-medium">飙升榜</p>
-          <p class="mb-3 text-[11px] text-muted">对比本账号上一次采集的热度增幅</p>
+          <p class="mb-3 text-[12px] text-muted">对比本账号上一次采集的热度增幅</p>
           <p v-if="!rising.length" class="py-4 text-center text-[12px] text-muted">
             需要至少两轮采集才有对比基准
           </p>
           <ul v-else class="flex flex-col gap-2">
             <li v-for="r in rising" :key="r.id" class="flex items-center gap-2">
-              <span class="shrink-0 rounded bg-warn/15 px-1.5 py-0.5 text-[11px] text-warn">
+              <span class="shrink-0 rounded bg-warn/15 px-1.5 py-0.5 text-[12px] text-warn">
                 +{{ r.rate.toFixed(0) }}%
               </span>
               <span class="truncate text-[12px]">{{ r.title }}</span>
@@ -311,14 +383,27 @@ onMounted(async () => {
           />
         </div>
 
-        <div class="rounded-xl border border-line bg-white p-4">
-          <p class="mb-1 text-[13px] font-medium">为什么显示两个热度</p>
-          <p class="text-[12px] leading-relaxed text-muted">
-            抖音播放是千万级，澎湃点赞是百级，差 5 个数量级。直接按原值排，澎湃永远垫底、抖音永远霸榜。
+        <!--
+          口径说明是看完一次就不用再看的东西，没理由长期占着右栏一整块。
+          用原生 details/summary：默认收起，键盘和读屏都自带支持，不用自己造开关状态。
+        -->
+        <details class="group rounded-xl border border-line bg-white p-4 open:bg-white">
+          <summary
+            class="flex cursor-pointer list-none items-center justify-between text-[13px] font-medium [&::-webkit-details-marker]:hidden"
+          >
+            <span>为什么有两个热度</span>
+            <span class="text-muted transition-transform group-open:rotate-90">›</span>
+          </summary>
+          <p class="mt-2 text-[12px] leading-relaxed text-muted">
+            抖音给的是播放量（千万级），澎湃给的是互动数（百级），百度干脆只给榜位——三个单位互不相干，直接比大小没有意义。
             <br /><br />
-            所以看板按<b class="text-ink">归一热度</b>（源内百分位 0–100）排，右侧小字才是原始值。
+            所以先把源按口径分成三类<b class="text-ink">指标族</b>：播放 / 阅读量、互动数、排行榜位。
+            各族内部用固定锚点做对数标定再乘族权重，得到<b class="text-ink">归一热度</b> 0–100，跨源可比、跨轮可比。
+            右侧小字才是该源自己的原始值。
+            <br /><br />
+            锁定单个平台后才能按原始值排序；跨源时那个选项不会出现。
           </p>
-        </div>
+        </details>
       </div>
     </div>
 

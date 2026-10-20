@@ -260,7 +260,18 @@ router.get('/list', (req, res) => {
     params.push(`%${q}%`, `%${q}%`)
   }
 
-  const order = sort === 'raw' ? 'heat_raw DESC, id ASC' : 'heat_norm DESC, id ASC'
+  /*
+   * 白名单而不是拼字符串：sort 直接来自 query，落不到表里的取值一律回落到默认，
+   * 避免 ORDER BY 被外部输入带跑。
+   * recent 用于「刚采到的一轮」视角——归一热度会稳定地把大源顶在前面，
+   * 想看这轮新增了什么只能按采集时间排。
+   */
+  const ORDER_BY = {
+    norm: 'heat_norm DESC, id ASC',
+    raw: 'heat_raw DESC, id ASC',
+    recent: 'fetched_at DESC, heat_norm DESC, id ASC'
+  }
+  const order = ORDER_BY[sort] || ORDER_BY.norm
   const { items, pagination } = paginate(db, {
     select:
       'id, platform, source_key, title, url, summary, heat_raw, heat_norm, peak_heat, rank_no, meta_json, first_seen_at, fetched_at',
