@@ -5,37 +5,73 @@
  * 每个源只需产出 { title, heat_raw, url, summary? }，其余（归一、落库、熔断）由 collector 统一处理。
  */
 
+import { assertPublicUrl } from '../net.js'
+
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
 
-export async function httpGet(url, { timeout = 10000, headers = {} } = {}) {
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), timeout)
+const DEFAULT_MAX_REDIRECTS = 3
+
+/**
+ * 带 SSRF 防护的 GET。
+ *
+ * 关键点是不用 fetch 自带的 redirect:'follow' —— 那样我们只看得见第一跳，
+ * 一个 302 就能把请求从公网域名悄悄拐到 127.0.0.1，中间根本没有拦截机会。
+ * 这里手动跟随，每一跳都重新校验目标地址。
+ */
+export async function httpGet(url, { timeout = 10000, headers = {}, maxRedirects = DEFAULT_MAX_REDIRECTS } = {}) {
   const start = Date.now()
-  try {
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'User-Agent': UA,
-        Accept: 'application/json, text/plain, */*',
-        'Accept-Language': 'zh-CN,zh;q=0.9',
-        ...headers
-      },
-      signal: ctrl.signal,
-      redirect: 'follow'
-    })
-    const text = await res.text()
-    return { ok: res.ok, status: res.status, latencyMs: Date.now() - start, text }
-  } catch (e) {
-    return {
-      ok: false,
-      status: 0,
-      latencyMs: Date.now() - start,
-      text: '',
-      error: e.name === 'AbortError' ? 'timeout' : String(e.message || e)
+  let current = String(url || '')
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const guard = assertPublicUrl(current)
+    if (!guard.ok) {
+      return { ok: false, status: 0, latencyMs: Date.now() - start, text: '', error: guard.error }
     }
-  } finally {
-    clearTimeout(timer)
+
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), timeout)
+    try {
+      const res = await fetch(guard.url, {
+        method: 'GET',
+        headers: {
+          'User-Agent': UA,
+          Accept: 'application/json, text/plain, */*',
+          'Accept-Language': 'zh-CN,zh;q=0.9',
+          ...headers
+        },
+        signal: ctrl.signal,
+        redirect: 'manual'
+      })
+
+      // 重定向：换下一跳重新校验，不在这里读 body
+      const location = res.headers.get('location')
+      if (res.status >= 300 && res.status < 400 && location) {
+        current = new URL(location, guard.url).toString()
+        continue
+      }
+
+      const text = await res.text()
+      return { ok: res.ok, status: res.status, latencyMs: Date.now() - start, text }
+    } catch (e) {
+      return {
+        ok: false,
+        status: 0,
+        latencyMs: Date.now() - start,
+        text: '',
+        error: e.name === 'AbortError' ? 'timeout' : String(e.message || e)
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  return {
+    ok: false,
+    status: 0,
+    latencyMs: Date.now() - start,
+    text: '',
+    error: `重定向次数超过 ${maxRedirects} 次，已放弃`
   }
 }
 
@@ -143,7 +179,17 @@ export const SOURCES = [
       return list.map((x) => ({
         title: x.title,
         heat_raw: Number(x.signalCount) || Number(x.sourceCount) || 0,
-        url: x?.links?.aihot || ''
+        rank: Number(x.rank) || null,
+        url: x?.links?.aihot || '',
+        // 来源名、原始信号数这些下游要用（贴图要标注来源），但不参与热度排序，
+        // 所以放进 meta 而不是各开一列 —— 换成别的源就自然为空
+        meta: {
+          source_name: x?.source?.name || '',
+          signal_count: Number(x.signalCount) || 0,
+          source_count: Number(x.sourceCount) || 0,
+          participant_count: Number(x.participantCount) || 0,
+          original_url: x?.links?.original || ''
+        }
       }))
     }
   },

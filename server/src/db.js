@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS sources (
 CREATE TABLE IF NOT EXISTS hotspots (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   platform      TEXT NOT NULL,
+  source_key    TEXT,
   title         TEXT NOT NULL,
   title_hash    TEXT NOT NULL,
   url           TEXT,
@@ -36,10 +37,31 @@ CREATE TABLE IF NOT EXISTS hotspots (
   heat_raw      REAL NOT NULL DEFAULT 0,
   heat_norm     REAL NOT NULL DEFAULT 0,
   peak_heat     REAL NOT NULL DEFAULT 0,
+  rank_no       INTEGER,
   first_seen_at TEXT,
   fetched_at    TEXT,
-  UNIQUE(platform, title_hash)
+  -- 去重键是 (source_key, title_hash) 而非 (platform, title_hash)：
+  -- AIHOT 的热点榜与资讯流同属一个平台但量纲不同，按平台去重会让后采的源覆盖先采的条目。
+  -- 注意 SQLite 视 NULL 互不相同，历史遗留的 source_key=NULL 行不会受此约束。
+  UNIQUE(source_key, title_hash)
 );
+
+-- AIHOT 每日日报：一天一条的结构化摘要（lead + 分板块 items）。
+-- 刻意不塞进 hotspots —— 它不是榜单条目，没有热度值，
+-- 塞进去会被「源内百分位归一」算成一个恒等于 100 的怪东西，还会污染跨源排序。
+CREATE TABLE IF NOT EXISTS ai_daily (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  date           TEXT NOT NULL,
+  lead_title     TEXT,
+  lead_paragraph TEXT,
+  window_start   TEXT,
+  window_end     TEXT,
+  generated_at   TEXT,
+  url            TEXT,
+  raw_json       TEXT,
+  fetched_at     TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_daily_date ON ai_daily(date);
 
 CREATE TABLE IF NOT EXISTS hotspot_heat_log (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -139,6 +161,7 @@ CREATE TABLE IF NOT EXISTS diagnoses (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   account_id INTEGER NOT NULL,
   model      TEXT,
+  summary    TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
@@ -169,6 +192,8 @@ function migrate() {
   if (!hotCols.includes('source_key')) db.exec('ALTER TABLE hotspots ADD COLUMN source_key TEXT')
   // 排名序：百度这类源没有原生热度值，只有榜位，热度列应该显示「#N」而不是换算出来的假数字
   if (!hotCols.includes('rank_no')) db.exec('ALTER TABLE hotspots ADD COLUMN rank_no INTEGER')
+  // 源特有的附加字段（AIHOT 的 source.name / signalCount 等）：不参与排序，但下游会用到
+  if (!hotCols.includes('meta_json')) db.exec('ALTER TABLE hotspots ADD COLUMN meta_json TEXT')
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_key ON sources(key)')
   db.exec('CREATE INDEX IF NOT EXISTS idx_hotspots_source ON hotspots(source_key)')
 
@@ -199,6 +224,131 @@ function migrate() {
   const accCols = colsOf('accounts')
   if (!accCols.includes('flag')) db.exec('ALTER TABLE accounts ADD COLUMN flag TEXT')
   if (!accCols.includes('flag_note')) db.exec('ALTER TABLE accounts ADD COLUMN flag_note TEXT')
+
+  // 诊断：整体结论此前只在接口里返回、不落库，刷新页面就没了
+  const diagCols = colsOf('diagnoses')
+  if (!diagCols.includes('summary')) db.exec('ALTER TABLE diagnoses ADD COLUMN summary TEXT')
+
+  migrateOnce()
+}
+
+/** SQLite 自带的 schema 版本号 —— 单调递增，用来给「一次性数据迁移」打水位 */
+const SCHEMA_VERSION = 2
+
+/**
+ * 一次性迁移。
+ *
+ * 为什么不继续用上面的「缺列就补」写法：那个套路只能表达"加了一列"，
+ * 表达不了"这一批存量数据要不要做一次转换"。这类迁移跑两次就坏
+ * （比如时区转两次会偏移 16 小时），必须有一个只增不减的水位
+ */
+function migrateOnce() {
+  const current = Number(db.pragma('user_version', { simple: true }) || 0)
+  if (current >= SCHEMA_VERSION) return
+
+  if (current < 1) {
+    migrateToLocalTime()
+    db.pragma('user_version = 1')
+  }
+  if (current < 2) {
+    rebuildHotspotsUniqueKey()
+    db.pragma('user_version = 2')
+  }
+}
+
+/**
+ * v1 · 把采集侧写下的 UTC 时间统一成本地时间。
+ *
+ * 起因：collector 用 `toISOString()`（UTC），其余表用 `datetime('now','localtime')`（本地）。
+ * SQLite 的 `datetime(x,'localtime')` 恰好把「无时区标记的输入」当 UTC 处理，
+ * 正是我们需要的那次转换。
+ *
+ * 只匹配标准的 'YYYY-MM-DD HH:MM:SS' 形态 —— 异常字符串会被 datetime() 解析成 NULL，
+ * 宁可不动，也不能把数据抹掉。
+ */
+function migrateToLocalTime() {
+  const conversions = [
+    ['hotspots', 'fetched_at'],
+    ['hotspot_heat_log', 'fetched_at'],
+    ['sources', 'last_fetched_at']
+  ]
+
+  const tx = db.transaction(() => {
+    for (const [table, col] of conversions) {
+      db.prepare(
+        `UPDATE ${table} SET ${col} = datetime(${col}, 'localtime')
+         WHERE ${col} IS NOT NULL AND ${col} LIKE '____-__-__ __:__:__'`
+      ).run()
+    }
+    // 熔断时刻是短时状态，而且原本「按 UTC 写、按本地读」，口径已经无从分辨。
+    // 直接作废比重算稳：进程重启后失败计数本来就从 0 开始，多熔断一轮的代价可以忽略。
+    db.prepare(
+      `UPDATE sources SET circuit_until = NULL,
+         status = CASE WHEN status = 'circuit' THEN 'unknown' ELSE status END`
+    ).run()
+  })
+  tx()
+}
+
+const HOTSPOTS_NEW_DDL = `
+CREATE TABLE hotspots_new (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  platform      TEXT NOT NULL,
+  source_key    TEXT,
+  title         TEXT NOT NULL,
+  title_hash    TEXT NOT NULL,
+  url           TEXT,
+  summary       TEXT,
+  heat_raw      REAL NOT NULL DEFAULT 0,
+  heat_norm     REAL NOT NULL DEFAULT 0,
+  peak_heat     REAL NOT NULL DEFAULT 0,
+  rank_no       INTEGER,
+  first_seen_at TEXT,
+  fetched_at    TEXT,
+  UNIQUE(source_key, title_hash)
+);`
+
+/**
+ * v2 · hotspots 去重键 (platform, title_hash) → (source_key, title_hash)。
+ *
+ * SQLite 改不了已有约束，只能按官方推荐的重建流程走：
+ *   关外键 → 建新表 → 搬数据 → 删旧表 → 改名 → 开外键 → 校验
+ *
+ * 两个必须注意的点：
+ *   1. 一定要先把 foreign_keys 关掉。hotspot_heat_log 的外键带了 ON DELETE CASCADE，
+ *      在开启状态下 DROP TABLE hotspots 会把热度日志整表删光。
+ *   2. 「删旧表」必须在「改名」之前。反过来的话 heat_log 的 REFERENCES 子句
+ *      会被 SQLite 自动改写指向旧表，再 DROP 就永久失效了。
+ */
+function rebuildHotspotsUniqueKey() {
+  const createSql = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'hotspots'").get()?.sql || ''
+  // 新库建表时就是对的；这里 Detect 到已经是新结构，直接抬水位即可
+  if (/UNIQUE\s*\(\s*source_key/i.test(createSql)) return
+
+  const prevFk = db.pragma('foreign_keys', { simple: true })
+  db.pragma('foreign_keys = off')
+  try {
+    const tx = db.transaction(() => {
+      db.prepare('DROP TABLE IF EXISTS hotspots_new').run()
+      db.exec(HOTSPOTS_NEW_DDL)
+      db.exec(
+        `INSERT INTO hotspots_new
+           (id, platform, source_key, title, title_hash, url, summary, heat_raw, heat_norm, peak_heat, rank_no, first_seen_at, fetched_at)
+         SELECT id, platform, source_key, title, title_hash, url, summary, heat_raw, heat_norm, peak_heat, rank_no, first_seen_at, fetched_at
+         FROM hotspots`
+      )
+      db.exec('DROP TABLE hotspots')
+      db.exec('ALTER TABLE hotspots_new RENAME TO hotspots')
+    })
+    tx()
+
+    const broken = db.pragma('foreign_key_check')
+    if (broken.length) {
+      throw new Error(`重建 hotspots 后外键校验失败（${broken.length} 行），请从备份恢复`)
+    }
+  } finally {
+    db.pragma(`foreign_keys = ${prevFk ? 'on' : 'off'}`)
+  }
 }
 
 migrate()

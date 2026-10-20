@@ -7,6 +7,19 @@ import { detectAlerts, countAlerts } from '../alerts.js'
 const router = Router()
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
+
+/**
+ * 空值一律存 NULL。
+ *
+ * 直接 Number(v) 会把 '' 和 null 都算成 0，
+ * 于是界面上的 0 分不清是「这期真的挂零」还是「这一项压根没录」——
+ * 健康分拿它当分母会算出满屏的怪数据。
+ */
+const numOrNull = (v) => {
+  if (v === '' || v == null) return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0)
 const std = (a) => {
   if (a.length < 2) return 0
@@ -227,10 +240,10 @@ router.post('/:id/metrics', (req, res) => {
     period_start: start,
     period_end: String(req.body?.period_end || '').trim() || null,
     primary_metric: String(req.body?.primary_metric || '').trim() || null,
-    value: Number(req.body?.value) || 0,
-    interactions: Number(req.body?.interactions) || 0,
-    fans_total: Number(req.body?.fans_total) || 0,
-    posts: Number(req.body?.posts) || 0
+    value: numOrNull(req.body?.value),
+    interactions: numOrNull(req.body?.interactions),
+    fans_total: numOrNull(req.body?.fans_total),
+    posts: numOrNull(req.body?.posts)
   }
 
   db.prepare(
