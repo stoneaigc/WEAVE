@@ -5,14 +5,54 @@ function qs(params = {}) {
   return s ? '?' + s : ''
 }
 
+const DEFAULT_TIMEOUT = 20000
+const AI_TIMEOUT = 90000
+
+/**
+ * AI 成稿 / 适配 / 诊断要跑 10 秒以上，用普通阈值会把正常请求误判成超时。
+ * 这里按路径给长阈值，而不是在调用点各传一次，漏一个就会「慢接口永久 loading」。
+ */
+const AI_PATHS = [
+  /\/drafts\/generate$/,
+  /\/drafts\/refine$/,
+  /\/accounts\/\d+\/diagnose$/,
+  /\/topics\/ai-suggest$/,
+  /\/materials\/search$/,
+  /\/settings\/ai\/test$/
+]
+
+function timeoutFor(path) {
+  return AI_PATHS.some((re) => re.test(path)) ? AI_TIMEOUT : DEFAULT_TIMEOUT
+}
+
 async function request(path, options = {}) {
-  const res = await fetch(`/api${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    ...options
-  })
-  const json = await res.json().catch(() => ({ ok: false, error: '响应解析失败' }))
-  if (!json.ok) throw new Error(json.error || '请求失败')
-  return json
+  const ms = options.timeout || timeoutFor(path)
+  // 没有超时的话 socket 挂住时调用方的 loading 永远不复位，按钮会一直禁用
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), ms)
+  try {
+    const res = await fetch(`/api${path}`, {
+      headers: { 'Content-Type': 'application/json' },
+      ...options,
+      signal: ctrl.signal
+    })
+
+    // 服务端崩了会返回 HTML 500，直接 res.json() 会失败并把真实原因吞掉
+    const ct = res.headers.get('content-type') || ''
+    const payload = ct.includes('application/json')
+      ? await res.json().catch(() => null)
+      : { ok: false, error: (await res.text().catch(() => '')).slice(0, 200) || res.statusText }
+
+    if (!res.ok) throw new Error(`${payload?.error || res.statusText || '请求失败'}（HTTP ${res.status}）`)
+    if (!payload) throw new Error('响应解析失败：服务返回的不是 JSON')
+    if (!payload.ok) throw new Error(payload.error || '请求失败')
+    return payload
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error(`请求超时（${ms / 1000}s），请检查服务是否还在运行`)
+    throw e
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 const post = (path, body = {}) =>
@@ -30,6 +70,7 @@ export const api = {
   getAiModels: (force = false) => request(`/settings/ai/models${force ? '?force=1' : ''}`),
 
   getSources: () => request('/hotspots/sources'),
+  // window 透传给后端：'all' / '0' 不限，数字为最近 N 小时；不传则用后端缺省口径
   getHotspots: (params = {}) => request(`/hotspots/list${qs(params)}`),
   getRising: (params = {}) => request(`/hotspots/rising${qs(params)}`),
   collect: (key = '') => post('/hotspots/collect', { key }),

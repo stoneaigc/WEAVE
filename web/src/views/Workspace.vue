@@ -5,10 +5,13 @@ import { api } from '../api.js'
 import PageShell from '../components/PageShell.vue'
 import Pagination from '../components/Pagination.vue'
 import { downloadBundleMarkdown } from '../utils/export.js'
+import { useToast } from '../utils/toast.js'
 
 const route = useRoute()
 
 const DEFAULT_PAGING = { page: 1, perPage: 10, total: 0, totalPages: 1, from: 0, to: 0 }
+
+const { toast, notify } = useToast()
 
 const aiReady = ref(false)
 const platforms = ref([])
@@ -24,7 +27,6 @@ const body = ref('')
 const generating = ref(false)
 const saving = ref(false)
 const adapting = ref(false)
-const toast = ref('')
 const versions = ref([])
 
 // AI 调优（FR-04）：直接作用于编辑器里的正文，改前留一份快照可撤销
@@ -45,32 +47,46 @@ const editText = ref('')
 
 const wordCount = computed(() => body.value.replace(/\s/g, '').length)
 
-async function loadTopics(page = topicPaging.value.page) {
+async function loadTopics(page = topicPaging.value.page, perPage = topicPaging.value.perPage) {
   try {
     const { data } = await api.getTopics({
       q: topicKeyword.value,
       page,
-      perPage: 10
+      perPage
     })
     topics.value = data.items
     topicPaging.value = data.pagination
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
+// 连点两个选题时两次异步会乱序返回，用自增序号丢弃过期响应，防止载入错误的成稿
+let pickSeq = 0
+
 /** 载入某选题下已有的成稿（没有则清空编辑器，等用户点 AI 成稿） */
 async function pickTopic(t) {
+  const seq = ++pickSeq
   currentTopic.value = t
   title.value = t.title
   draftId.value = null
   body.value = ''
   versions.value = []
-  // 列表接口不带 topic_id 过滤，这里用选题标题反查成稿再精确匹配
-  const list = await api.getDrafts({ q: t.title, page: 1, perPage: 5 })
-  const hit = list.data.items.find((d) => d.topic_id === t.id)
-  if (hit) {
-    await openDraft(hit.id)
+  try {
+    // 列表接口不带 topic_id 过滤，这里用选题标题反查成稿再精确匹配
+    const list = await api.getDrafts({ q: t.title, page: 1, perPage: 5 })
+    if (seq !== pickSeq) return
+    const hit = list.data.items.find((d) => d.topic_id === t.id)
+    if (!hit) return
+    const { data } = await api.getDraft(hit.id)
+    if (seq !== pickSeq) return
+    draftId.value = data.id
+    title.value = data.title
+    body.value = data.body || ''
+    versions.value = data.versions || []
+  } catch (e) {
+    if (seq !== pickSeq) return
+    notify(`载入成稿失败：${e.message}`, 'error')
   }
 }
 
@@ -84,21 +100,21 @@ async function openDraft(id) {
 
 async function generate() {
   if (!currentTopic.value) {
-    toast.value = '先在左侧选一个选题'
+    notify('先在左侧选一个选题', 'error')
     return
   }
   generating.value = true
-  toast.value = 'AI 成稿中，通常 10 秒左右…'
+  notify('AI 成稿中，通常 10 秒左右…')
   try {
     const { data } = await api.generateDraft({
       topic_id: currentTopic.value.id,
       title: currentTopic.value.title
     })
     await openDraft(data.id)
-    toast.value = `成稿完成：${data.wordCount} 字，耗时 ${(data.costMs / 1000).toFixed(1)}s`
+    notify(`成稿完成：${data.wordCount} 字，耗时 ${(data.costMs / 1000).toFixed(1)}s`)
     await loadTopics()
   } catch (e) {
-    toast.value = `成稿失败：${e.message}`
+    notify(`成稿失败：${e.message}`, 'error')
   } finally {
     generating.value = false
   }
@@ -106,14 +122,14 @@ async function generate() {
 
 async function save() {
   if (!title.value.trim()) {
-    toast.value = '标题不能为空'
+    notify('标题不能为空', 'error')
     return
   }
   saving.value = true
   try {
     if (draftId.value) {
       await api.updateDraft(draftId.value, { title: title.value, body: body.value })
-      toast.value = '已保存'
+      notify('已保存')
     } else {
       const { data } = await api.createDraft({
         topic_id: currentTopic.value?.id || null,
@@ -121,10 +137,10 @@ async function save() {
         body: body.value
       })
       draftId.value = data.id
-      toast.value = '已创建'
+      notify('已创建')
     }
   } catch (e) {
-    toast.value = `保存失败：${e.message}`
+    notify(`保存失败：${e.message}`, 'error')
   } finally {
     saving.value = false
   }
@@ -136,11 +152,11 @@ async function save() {
  */
 async function refine(op, extra = '') {
   if (!body.value.trim()) {
-    toast.value = '没有正文可以调优'
+    notify('没有正文可以调优', 'error')
     return
   }
   refining.value = op
-  toast.value = 'AI 调优中，通常 10 秒左右…'
+  notify('AI 调优中，通常 10 秒左右…')
   try {
     const { data } = await api.refineDraft({
       draft_id: draftId.value,
@@ -154,11 +170,12 @@ async function refine(op, extra = '') {
     versions.value = []
     reangleOpen.value = false
     reangleText.value = ''
-    toast.value =
+    notify(
       `${data.message}（目标 ${data.target}）` +
-      (data.saved ? '；旧适配版已失效，请重新适配' : '；尚未入库，记得点「保存成稿」')
+        (data.saved ? '；旧适配版已失效，请重新适配' : '；尚未入库，记得点「保存成稿」')
+    )
   } catch (e) {
-    toast.value = `调优失败：${e.message}`
+    notify(`调优失败：${e.message}`, 'error')
   } finally {
     refining.value = ''
   }
@@ -169,7 +186,7 @@ function undoRefine() {
   if (!lastBody.value) return
   body.value = lastBody.value
   lastBody.value = ''
-  toast.value = '已撤销上一次调优' + (draftId.value ? '，点「保存成稿」写回库里' : '')
+  notify('已撤销上一次调优' + (draftId.value ? '，点「保存成稿」写回库里' : ''))
 }
 
 async function adaptOne(p) {
@@ -178,9 +195,9 @@ async function adaptOne(p) {
     await api.adaptDraft(draftId.value, p.key)
     const { data } = await api.getDraft(draftId.value)
     versions.value = data.versions
-    toast.value = `已适配${p.label}`
+    notify(`已适配${p.label}`)
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -191,9 +208,9 @@ async function adaptAll() {
     await api.adaptAll(draftId.value)
     const { data } = await api.getDraft(draftId.value)
     versions.value = data.versions
-    toast.value = '已适配全部平台'
+    notify('已适配全部平台')
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   } finally {
     adapting.value = false
   }
@@ -204,7 +221,7 @@ function exportAll() {
   const map = {}
   platforms.value.forEach((p) => (map[p.key] = p.label))
   downloadBundleMarkdown({ title: title.value, body: body.value, versions: versions.value, platformMap: map })
-  toast.value = '已导出 Markdown（正文 + 已适配平台版）'
+  notify('已导出 Markdown（正文 + 已适配平台版）')
 }
 
 function startEdit(p) {
@@ -220,18 +237,18 @@ async function saveEdit(p) {
     const { data } = await api.getDraft(draftId.value)
     versions.value = data.versions
     editingPlatform.value = ''
-    toast.value = `${p.label}文案已更新`
+    notify(`${p.label}文案已更新`)
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
 async function copyText(text, label) {
   try {
     await navigator.clipboard.writeText(text)
-    toast.value = `${label}已复制到剪贴板`
+    notify(`${label}已复制到剪贴板`)
   } catch {
-    toast.value = '复制失败，请手动选中文本'
+    notify('复制失败，请手动选中文本', 'error')
   }
 }
 
@@ -289,7 +306,11 @@ onMounted(async () => {
             </button>
           </li>
         </ul>
-        <Pagination :pagination="topicPaging" :sizes="[10, 20]" @change="(p) => loadTopics(p.page)" />
+        <Pagination
+          :pagination="topicPaging"
+          :sizes="[10, 20]"
+          @change="(p) => loadTopics(p.page, p.perPage)"
+        />
       </div>
 
       <!-- 编辑器 -->
@@ -452,8 +473,8 @@ onMounted(async () => {
           </div>
         </div>
 
-        <p v-if="toast" class="mt-3 text-[12px]" :class="toast.includes('失败') ? 'text-danger' : 'text-muted'">
-          {{ toast }}
+        <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
+          {{ toast.text }}
         </p>
       </div>
     </div>

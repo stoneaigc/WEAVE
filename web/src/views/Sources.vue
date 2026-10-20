@@ -1,12 +1,13 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { api } from '../api.js'
+import { useToast } from '../utils/toast.js'
 import PageShell from '../components/PageShell.vue'
 
 const sources = ref([])
 const lastRun = ref(null)
 const busyKey = ref('')
-const toast = ref('')
+const { toast, notify } = useToast()
 
 const STATUS_MAP = {
   ok: { text: '正常', cls: 'bg-ok/10 text-ok' },
@@ -25,7 +26,7 @@ async function load() {
     sources.value = data.sources
     lastRun.value = data.lastRun
   } catch (e) {
-    toast.value = `加载失败：${e.message}`
+    notify(`加载失败：${e.message}`, 'error')
   }
 }
 
@@ -34,12 +35,15 @@ async function runOne(key) {
   try {
     const { data } = await api.collect(key)
     const r = data.results[0]
-    toast.value = r.ok
-      ? `${r.name}：${r.count} 条（新 ${r.inserted} / 更新 ${r.updated}）`
-      : `${r.name}：${r.reason || r.error}`
+    notify(
+      r.ok
+        ? `${r.name}：${r.count} 条（新 ${r.inserted} / 更新 ${r.updated}）`
+        : `${r.name}：${r.reason || r.error}`,
+      r.ok ? 'ok' : 'error'
+    )
     await load()
   } catch (e) {
-    toast.value = `采集失败：${e.message}`
+    notify(`采集失败：${e.message}`, 'error')
   } finally {
     busyKey.value = ''
   }
@@ -50,7 +54,7 @@ async function toggle(s) {
     await api.toggleSource(s.key)
     await load()
   } catch (e) {
-    toast.value = `切换失败：${e.message}`
+    notify(`切换失败：${e.message}`, 'error')
   }
 }
 
@@ -131,6 +135,7 @@ async function testOne() {
     const r = await api.testSource({ url: form.value.endpoint, config: configOf() })
     testResult.value = { ok: true, message: r.message, preview: r.data.preview, count: r.data.count }
   } catch (e) {
+    // 后端的 SSRF 拒绝文案原样透出，它比「保存失败」有用得多
     testResult.value = { ok: false, message: e.message }
   } finally {
     testing.value = false
@@ -138,6 +143,18 @@ async function testOne() {
 }
 
 async function submit() {
+  // 本地先验：空字段后端只会回一个 400，白跑一趟；内网地址的 SSRF 拒绝则由后端判定，文案原样展示
+  const missing = [
+    ['源名称', form.value.name],
+    ['平台标签', form.value.platform],
+    ['接口地址', form.value.endpoint]
+  ]
+    .filter(([, v]) => !String(v || '').trim())
+    .map(([label]) => label)
+  if (missing.length) {
+    notify(`请先填写：${missing.join(' / ')}`, 'error')
+    return
+  }
   submitting.value = true
   try {
     if (editingKey.value) {
@@ -147,7 +164,7 @@ async function submit() {
         endpoint: form.value.endpoint,
         config: configOf()
       })
-      toast.value = r.message
+      notify(r.message)
     } else {
       const r = await api.createSource({
         name: form.value.name,
@@ -155,12 +172,12 @@ async function submit() {
         endpoint: form.value.endpoint,
         config: configOf()
       })
-      toast.value = r.message
+      notify(r.message)
     }
     closeForm()
     await load()
   } catch (e) {
-    toast.value = `保存失败：${e.message}`
+    notify(`保存失败：${e.message}`, 'error')
   } finally {
     submitting.value = false
   }
@@ -170,10 +187,10 @@ async function removeSource(s) {
   if (!confirm(`删除「${s.name}」？它采来的 ${s.item_count} 条热点会一起清掉。`)) return
   try {
     const r = await api.deleteSource(s.key)
-    toast.value = `${r.message}（清理 ${r.data.removedHotspots} 条热点）`
+    notify(`${r.message}（清理 ${r.data.removedHotspots} 条热点）`)
     await load()
   } catch (e) {
-    toast.value = `删除失败：${e.message}`
+    notify(`删除失败：${e.message}`, 'error')
   }
 }
 
@@ -186,13 +203,15 @@ onMounted(load)
     desc="7 个定档源，有风控的一律不接。单源连续失败 3 次自动熔断 30 分钟；想盯的榜不在里面就自己加一个。"
     step="FR-01 / FR-07 · Step 4"
   >
-    <div v-if="lastRun" class="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-white p-4">
-      <p class="text-[13px]">
+    <!-- 新增按钮不能放进 lastRun 的条件块里：从未采集过时 lastRun 为 null，按钮会整个不渲染 -->
+    <div class="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-white p-4">
+      <p v-if="lastRun" class="text-[13px]">
         上次采集：
         <b>{{ lastRun.okCount }}/{{ lastRun.total }}</b> 源成功 · {{ lastRun.itemCount }} 条 · 耗时
         {{ lastRun.costMs }}ms
         <span class="ml-1 text-[11px] text-muted">{{ lastRun.finishedAt }}</span>
       </p>
+      <p v-else class="text-[13px] text-muted">还没有采集过</p>
       <button
         class="ml-auto rounded-lg border border-line px-3 py-1.5 text-[12px] hover:border-brand hover:text-brand"
         @click="openCreate"
@@ -322,6 +341,8 @@ onMounted(load)
       </table>
     </div>
 
-    <p v-if="toast" class="mt-3 text-[12px] text-muted">{{ toast }}</p>
+    <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
+      {{ toast.text }}
+    </p>
   </PageShell>
 </template>

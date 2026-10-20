@@ -1,10 +1,23 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue'
 import { api } from '../api.js'
+import { useToast } from '../utils/toast.js'
+import { safeUrl } from '../utils/url.js'
 import PageShell from '../components/PageShell.vue'
 import Pagination from '../components/Pagination.vue'
 
 const DEFAULT_PAGING = { page: 1, perPage: 20, total: 0, totalPages: 1, from: 0, to: 0 }
+const { toast, notify } = useToast()
+
+// 时间范围对应后端新增的 window 参数：''=后端缺省，数字=最近 N 小时，'all'=不限
+const WINDOWS = [
+  { key: '24', label: '最近 24 小时' },
+  { key: '6', label: '最近 6 小时' },
+  { key: 'all', label: '全部' }
+]
+const win = ref('24')
+const winExplicit = ref(false)
+const windowInfo = ref(null)
 
 const stats = ref({ total: 0, platforms: 0, sources: 0, last_fetched_at: '' })
 const byPlatform = ref([])
@@ -17,9 +30,18 @@ const keyword = ref('')
 const sort = ref('norm')
 const loading = ref(false)
 const collecting = ref(false)
-const toast = ref('')
+
+// 后端返回的 window 口径回显，让用户知道自己看到的是哪一段
+const windowLabel = computed(() => {
+  const w = windowInfo.value
+  if (!w) return ''
+  return w.all ? '全部时间' : `最近 ${w.hours} 小时`
+})
 
 const platformList = computed(() => byPlatform.value.map((p) => p.platform))
+
+/** 首次加载不传 window，用后端缺省口径；用户手动切换后才显式传值 */
+const windowParam = () => (winExplicit.value ? win.value : undefined)
 
 async function load(page = paging.value.page, perPage = paging.value.perPage) {
   loading.value = true
@@ -29,14 +51,16 @@ async function load(page = paging.value.page, perPage = paging.value.perPage) {
       q: keyword.value,
       sort: sort.value,
       page,
-      perPage
+      perPage,
+      window: windowParam()
     })
     items.value = data.items
     paging.value = data.pagination
     stats.value = data.stats
     byPlatform.value = data.byPlatform
+    windowInfo.value = data.window || null
   } catch (e) {
-    toast.value = `加载失败：${e.message}`
+    notify(`加载失败：${e.message}`, 'error')
   } finally {
     loading.value = false
   }
@@ -44,12 +68,21 @@ async function load(page = paging.value.page, perPage = paging.value.perPage) {
 
 async function loadRising(page = risingPaging.value.page, perPage = risingPaging.value.perPage) {
   try {
-    const { data } = await api.getRising({ page, perPage })
+    const { data } = await api.getRising({ page, perPage, window: windowParam() })
     rising.value = data.items
     risingPaging.value = data.pagination
-  } catch {
+  } catch (e) {
     rising.value = []
+    // 原来这里是静默吞错，飙升榜会莫名空白且没有任何提示
+    notify(`飙升榜加载失败：${e.message}`, 'error')
   }
+}
+
+function setWindow(key) {
+  win.value = key
+  winExplicit.value = true
+  load(1)
+  loadRising(1)
 }
 
 /** 换筛选条件时必须回到第 1 页，否则会停在一个已经不存在的页码上看到空列表 */
@@ -62,15 +95,15 @@ function onRisingPagingChange(p) {
 
 async function collect() {
   collecting.value = true
-  toast.value = '采集中…'
+  notify('采集中…')
   try {
     const { data } = await api.collect()
     const ok = data.okCount ?? data.results?.filter((r) => r.ok).length ?? 0
     const total = data.total ?? data.results?.length ?? 0
-    toast.value = `采集完成：${ok}/${total} 源成功，${data.itemCount ?? 0} 条`
+    notify(`采集完成：${ok}/${total} 源成功，${data.itemCount ?? 0} 条`)
     await Promise.all([load(1), loadRising(1)])
   } catch (e) {
-    toast.value = `采集失败：${e.message}`
+    notify(`采集失败：${e.message}`, 'error')
   } finally {
     collecting.value = false
   }
@@ -91,10 +124,11 @@ function onSortChange() {
 /** 看板 → 选题池，这是双引擎里生产侧的入口 */
 async function toTopic(it) {
   try {
-    await api.createTopicFromHotspot(it.id)
-    toast.value = `已转入选题池：${it.title.slice(0, 22)}`
+    const { data } = await api.createTopicFromHotspot(it.id)
+    // 后端对同一个热点有防重，重复点会回 duplicated，这里要说清楚是「已经在池子里」而不是「失败了」
+    notify(data?.duplicated ? `已在选题池中：${it.title.slice(0, 22)}` : `已转入选题池：${it.title.slice(0, 22)}`)
   } catch (e) {
-    toast.value = `转选题失败：${e.message}`
+    notify(`转选题失败：${e.message}`, 'error')
   }
 }
 
@@ -127,6 +161,8 @@ onMounted(async () => {
       <div class="rounded-xl border border-line bg-white p-4">
         <p class="text-[12px] text-muted">热点总量</p>
         <p class="mt-1 text-[22px] font-semibold">{{ stats.total }}</p>
+        <!-- 后端回传的口径照实显示，避免用户以为看的是全量 -->
+        <p v-if="windowLabel" class="mt-0.5 text-[11px] text-muted">口径：{{ windowLabel }}内刷新过</p>
       </div>
       <div class="rounded-xl border border-line bg-white p-4">
         <p class="text-[12px] text-muted">覆盖平台 / 源</p>
@@ -154,6 +190,19 @@ onMounted(async () => {
     <div class="grid gap-4 lg:grid-cols-3">
       <!-- 热点流 -->
       <div class="lg:col-span-2 rounded-xl border border-line bg-white p-4">
+        <div class="mb-3 flex flex-wrap items-center gap-2">
+          <span class="text-[12px] text-muted">时间范围</span>
+          <button
+            v-for="w in WINDOWS"
+            :key="w.key"
+            class="rounded-lg border px-2.5 py-1 text-[12px]"
+            :class="win === w.key ? 'border-brand text-brand' : 'border-line'"
+            @click="setWindow(w.key)"
+          >
+            {{ w.label }}
+          </button>
+        </div>
+
         <div class="mb-3 flex flex-wrap items-center gap-2">
           <button
             class="rounded-lg border px-2.5 py-1 text-[12px]"
@@ -204,10 +253,12 @@ onMounted(async () => {
               {{ it.platform }}
             </span>
             <div class="min-w-0 flex-1">
+              <!-- 抓取来的 URL 可能是 javascript: 伪协议，非 http/https 一律降级成纯文本 -->
               <a
-                v-if="it.url"
-                :href="it.url"
+                v-if="safeUrl(it.url)"
+                :href="safeUrl(it.url)"
                 target="_blank"
+                rel="noopener"
                 class="text-[13px] hover:text-brand"
                 >{{ it.title }}</a
               >
@@ -271,6 +322,8 @@ onMounted(async () => {
       </div>
     </div>
 
-    <p v-if="toast" class="mt-3 text-[12px] text-muted">{{ toast }}</p>
+    <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
+      {{ toast.text }}
+    </p>
   </PageShell>
 </template>

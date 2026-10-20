@@ -1,10 +1,8 @@
 // 补测：复制草稿 → 自动置「待发布」；导出 md 分隔线后应有空行
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
 
-const require = createRequire('F:/Program_Files/nodejs/node_global/node_modules/@playwright/cli/')
-const { chromium } = require('playwright-core')
+import { chromium } from './playwright.js'
 
 const OUT = path.resolve(process.argv[2] || '.')
 const BASE = 'http://localhost:8787'

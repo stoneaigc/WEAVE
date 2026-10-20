@@ -7,16 +7,31 @@
  * 文件名带日期：导出的稿子会被拖进飞书/文件夹里归档，没有日期很快就会撞名。
  */
 
-const safeName = (s) =>
-  String(s || '未命名')
+const safeName = (s) => {
+  // 标题里如果全是非法字符（比如一整串符号），清洗完会是空串，文件名退化成 "-日期.md"
+  const cleaned = String(s || '')
     .replace(/[\\/:*?"<>|]/g, '')
     .replace(/\s+/g, '-')
+    .replace(/[.]+$/, '') // Windows 不允许文件名以点结尾
     .slice(0, 40)
+  // CON / PRN / AUX / NUL 等在 Windows 下是保留设备名，直接当文件名会被系统吞掉
+  return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(cleaned) || !cleaned ? '未命名' : cleaned
+}
 
-const stamp = () => new Date().toISOString().slice(0, 10)
+/**
+ * 本地日期 YYYY-MM-DD。
+ * 不能用 toISOString()：那是 UTC，东八区在早上 8 点前算出来会是前一天，
+ * 导出的稿子归档时会落在昨天的日期里。
+ */
+const stamp = () => {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
 
 function triggerDownload(filename, text) {
-  const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' })
+  // Windows 记事本靠 BOM 识别 UTF-8，不带头的话导出的中文会显示乱码
+  const blob = new Blob(['\ufeff', text], { type: 'text/markdown;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url

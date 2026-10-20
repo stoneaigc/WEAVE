@@ -4,8 +4,11 @@ import { api } from '../api.js'
 import PageShell from '../components/PageShell.vue'
 import Pagination from '../components/Pagination.vue'
 import { downloadVersionMarkdown, downloadBundleMarkdown } from '../utils/export.js'
+import { useToast } from '../utils/toast.js'
 
 const DEFAULT_PAGING = { page: 1, perPage: 10, total: 0, totalPages: 1, from: 0, to: 0 }
+
+const { toast, notify } = useToast()
 
 const items = ref([])
 const paging = ref({ ...DEFAULT_PAGING })
@@ -13,16 +16,20 @@ const platforms = ref([])
 const keyword = ref('')
 const expanded = ref(null)
 const detail = ref({})
-const toast = ref('')
+const detailLoading = ref(false)
+const loading = ref(false)
 const platformsMap = ref({})
 
 async function load(page = paging.value.page, perPage = paging.value.perPage) {
+  loading.value = true
   try {
     const { data } = await api.getDrafts({ q: keyword.value, page, perPage })
     items.value = data.items
     paging.value = data.pagination
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
+  } finally {
+    loading.value = false
   }
 }
 
@@ -35,10 +42,18 @@ async function toggle(id) {
     expanded.value = null
     return
   }
+  const prev = expanded.value
   expanded.value = id
-  if (!detail.value[id]) {
-    const { data } = await api.getDraft(id)
-    detail.value[id] = data
+  if (detail.value[id]) return
+  detailLoading.value = true
+  try {
+    detail.value[id] = (await api.getDraft(id)).data
+  } catch (e) {
+    // 详情没拉到就把展开态回滚回上一个，否则会给用户一块空白且没有任何提示
+    expanded.value = prev
+    notify(`加载详情失败：${e.message}`, 'error')
+  } finally {
+    detailLoading.value = false
   }
 }
 
@@ -49,9 +64,9 @@ async function ensureAdapt(id, platform) {
     detail.value[id] = data
     const row = items.value.find((x) => x.id === id)
     if (row) row.version_count = data.versions.length
-    toast.value = '已适配'
+    notify('已适配')
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -63,15 +78,21 @@ async function copyText(it, platform) {
   const v = detail.value[it.id]?.versions?.find((x) => x.platform === platform)
   const label = platformsMap.value[platform] || platform
   if (!v) return
+  // try 只包剪贴板这一步：状态更新再失败也不能把「已复制」覆盖成「复制失败」
   try {
     await navigator.clipboard.writeText(v.body)
-    toast.value = `${label} 内容已复制，去平台粘贴即可`
-    if (it.status === 'draft') {
+  } catch {
+    notify('复制失败，请手动选中', 'error')
+    return
+  }
+  notify(`${label} 内容已复制，去平台粘贴即可`)
+  if (it.status === 'draft') {
+    try {
       await api.updateDraftStatus(it.id, 'ready')
       it.status = 'ready'
+    } catch (e) {
+      notify(`${label} 内容已复制，但状态更新失败：${e.message}`, 'error')
     }
-  } catch {
-    toast.value = '复制失败，请手动选中'
   }
 }
 
@@ -85,7 +106,7 @@ function exportVersion(it, platform) {
     body: v.body,
     tags: v.tags || []
   })
-  toast.value = `${platformsMap.value[platform] || platform} 版已导出为 Markdown`
+  notify(`${platformsMap.value[platform] || platform} 版已导出为 Markdown`)
 }
 
 async function ensureDetail(id) {
@@ -102,17 +123,17 @@ async function exportBundle(it) {
     versions: d.versions || [],
     platformMap: platformsMap.value
   })
-  toast.value = '已导出整篇（原文 + 各平台版）'
+  notify('已导出整篇（原文 + 各平台版）')
 }
 
 async function publish(it, platform) {
   try {
     const r = await api.publishDraft(it.id, platform)
-    toast.value = r.message || '已发布'
+    notify(r.message || '已发布')
     await load()
   } catch (e) {
     // 501 是「通道未开通」的正常返回，不是故障，提示要有区分
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -120,17 +141,23 @@ async function markPublished(it) {
   try {
     await api.updateDraftStatus(it.id, 'published')
     it.status = 'published'
-    toast.value = '已标记为已发布'
+    notify('已标记为已发布')
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
 async function remove(it) {
   if (!confirm(`删除成稿「${it.title}」？`)) return
-  await api.deleteDraft(it.id)
-  if (expanded.value === it.id) expanded.value = null
-  await load()
+  try {
+    await api.deleteDraft(it.id)
+    if (expanded.value === it.id) expanded.value = null
+    await load()
+    notify('已删除')
+  } catch (e) {
+    // 删除失败必须说出来，否则用户以为删掉了，刷新才发现还在
+    notify(`删除失败：${e.message}`, 'error')
+  }
 }
 
 const statusLabel = (s) => ({ draft: '草稿', ready: '待发布', published: '已发布' }[s] || s)
@@ -162,11 +189,14 @@ onMounted(async () => {
     </div>
 
     <div class="rounded-xl border border-line bg-white p-4">
-      <p v-if="!items.length" class="py-8 text-center text-[13px] text-muted">
+      <!-- 首屏要区分「在加载」和「确实没有」，否则空态会闪一下 -->
+      <p v-if="!items.length && !loading" class="py-8 text-center text-[13px] text-muted">
         还没有成稿。去选题池选一个，进成稿工作台写。
       </p>
+      <p v-if="loading" class="py-8 text-center text-[13px] text-muted">加载中…</p>
 
-      <ul v-else class="divide-y divide-line">
+      <!-- v-else 会跟着最近的 loading 分支走，这里必须用 v-else-if 显式限定，否则空列表时也会渲染 ul -->
+      <ul v-else-if="items.length" class="divide-y divide-line">
         <li v-for="it in items" :key="it.id" class="py-3">
           <div class="flex items-start gap-3">
             <div class="min-w-0 flex-1">
@@ -218,7 +248,10 @@ onMounted(async () => {
           </div>
 
           <!-- 展开：各平台适配卡片 -->
-          <div v-if="expanded === it.id && detail[it.id]" class="mt-3 grid gap-2 sm:grid-cols-2">
+          <p v-if="expanded === it.id && !detail[it.id] && detailLoading" class="mt-3 text-[12px] text-muted">
+            加载详情中…
+          </p>
+          <div v-else-if="expanded === it.id && detail[it.id]" class="mt-3 grid gap-2 sm:grid-cols-2">
             <div
               v-for="p in platforms"
               :key="p.key"
@@ -274,6 +307,8 @@ onMounted(async () => {
       <Pagination :pagination="paging" @change="onPagingChange" />
     </div>
 
-    <p v-if="toast" class="mt-3 text-[12px] text-muted">{{ toast }}</p>
+    <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
+      {{ toast.text }}
+    </p>
   </PageShell>
 </template>

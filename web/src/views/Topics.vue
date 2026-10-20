@@ -2,10 +2,13 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api.js'
+import { useToast } from '../utils/toast.js'
+import { safeUrl } from '../utils/url.js'
 import PageShell from '../components/PageShell.vue'
 import Pagination from '../components/Pagination.vue'
 
 const router = useRouter()
+const { toast, notify } = useToast()
 
 const STATUS = {
   pending: { label: '待定', next: 'selected', nextLabel: '采用' },
@@ -35,7 +38,6 @@ const status = ref('')
 const origin = ref('')
 const keyword = ref('')
 const loading = ref(false)
-const toast = ref('')
 
 const creating = ref(false)
 const newTopic = ref({ title: '', note: '', platform: '' })
@@ -67,7 +69,7 @@ async function loadMaterials(page = matPaging.value.page, perPage = matPaging.va
     matStats.value = data.stats
     matChecked.value = []
   } catch (e) {
-    toast.value = `素材加载失败：${e.message}`
+    notify(`素材加载失败：${e.message}`, 'error')
   } finally {
     matLoading.value = false
   }
@@ -97,10 +99,10 @@ async function mpSearch() {
 async function matToTopic(m) {
   try {
     const { message } = await api.materialToTopic(m.id)
-    toast.value = message
+    notify(message)
     await loadMaterials()
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -108,12 +110,12 @@ async function adoptChecked() {
   if (!matChecked.value.length) return
   try {
     const { message } = await api.materialsBatchToTopics(matChecked.value)
-    toast.value = message
+    notify(message)
     matChecked.value = []
     await loadMaterials()
     await load(1)
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -123,7 +125,7 @@ async function removeMat(m) {
     await api.deleteMaterial(m.id)
     await loadMaterials()
   } catch (e) {
-    toast.value = e.message
+    notify(`删除失败：${e.message}`, 'error')
   }
 }
 
@@ -154,7 +156,7 @@ async function load(page = paging.value.page, perPage = paging.value.perPage) {
     paging.value = data.pagination
     counts.value = data.counts
   } catch (e) {
-    toast.value = `加载失败：${e.message}`
+    notify(`加载失败：${e.message}`, 'error')
   } finally {
     loading.value = false
   }
@@ -176,7 +178,7 @@ async function move(it, target) {
     await api.updateTopicStatus(it.id, target)
     await load()
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -186,7 +188,7 @@ async function remove(it) {
     await api.deleteTopic(it.id)
     await load()
   } catch (e) {
-    toast.value = e.message
+    notify(`删除失败：${e.message}`, 'error')
   }
 }
 
@@ -202,7 +204,7 @@ async function submitNew() {
     creating.value = false
     await load(1)
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -227,7 +229,7 @@ async function adopt() {
     suggestions.value = []
     await load(1)
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -348,9 +350,10 @@ onMounted(() => load())
           <li v-for="m in mats" :key="m.id" class="flex items-start gap-3 py-3">
             <input v-model="matChecked" type="checkbox" :value="m.id" class="mt-1" />
             <div class="min-w-0 flex-1">
+              <!-- 素材 URL 同样来自外部抓取，只放行 http/https，非法的降级成纯文本 -->
               <a
-                v-if="m.url"
-                :href="m.url"
+                v-if="safeUrl(m.url)"
+                :href="safeUrl(m.url)"
                 target="_blank"
                 rel="noopener"
                 class="text-[13px] font-medium hover:text-brand"
@@ -537,6 +540,8 @@ onMounted(() => load())
     </div>
     </template>
 
-    <p v-if="toast" class="mt-3 text-[12px] text-danger">{{ toast }}</p>
+    <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
+      {{ toast.text }}
+    </p>
   </PageShell>
 </template>

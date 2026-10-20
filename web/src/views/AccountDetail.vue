@@ -2,6 +2,7 @@
 import { ref, onMounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api.js'
+import { useToast } from '../utils/toast.js'
 import PageShell from '../components/PageShell.vue'
 
 const route = useRoute()
@@ -17,9 +18,10 @@ const METRIC_HINT = {
   微博: '阅读量'
 }
 
+const { toast, notify } = useToast()
 const data = ref(null)
 const loading = ref(true)
-const toast = ref('')
+const loadError = ref('')
 const diagnosing = ref(false)
 const saving = ref(false)
 
@@ -39,8 +41,15 @@ const health = computed(() => data.value?.health || {})
 const compare = computed(() => data.value?.compare || null)
 const metrics = computed(() => data.value?.metrics || [])
 const alerts = computed(() => data.value?.alerts || [])
+// 加载失败时 data 仍是 null，模板里直接取 data.diagnosisItems 会抛 TypeError 白屏，所以走这个兜底
+const diagnosisItems = computed(() => data.value?.diagnosisItems || [])
 
-const todayStr = () => new Date().toISOString().slice(0, 10)
+// 本地日期，不能用 toISOString()：那是 UTC，早上 8 点前算出来会是昨天，period_start 就录错了一天
+const todayStr = () => {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
 const pct = (r) => `${r >= 1 ? '+' : ''}${((r - 1) * 100).toFixed(0)}%`
 const levelClass = (lv) => ({ healthy: 'text-ok', warning: 'text-warn', danger: 'text-danger' }[lv] || 'text-muted')
 
@@ -60,13 +69,16 @@ function prefill() {
   }
 }
 
-async function load() {
+async function load(resetForm = false) {
   loading.value = true
+  loadError.value = ''
   try {
     data.value = (await api.getAccount(id)).data
-    if (!form.value.period_start) prefill()
+    // 平时不重置：诊断 / 标记标记后也会 reload，不能把用户填了一半的表单冲掉
+    if (resetForm || !form.value.period_start) prefill()
   } catch (e) {
-    toast.value = e.message
+    loadError.value = e.message
+    notify(`加载失败：${e.message}`, 'error')
   } finally {
     loading.value = false
   }
@@ -93,6 +105,12 @@ function wildDiffs() {
   return out
 }
 
+/** 空串直接提交会被后端 Number('') 成 0，等于把「粉丝 0」写进库，这里显式转成 null */
+const num = (v) => {
+  const n = Number(v)
+  return v === '' || v == null || !Number.isFinite(n) ? null : n
+}
+
 async function saveMetrics() {
   const wild = wildDiffs()
   if (wild.length && !confirm(`本期和上一期差了 5 倍以上，确认不是手滑多打/少打一个 0？\n\n${wild.join('\n')}`)) {
@@ -100,12 +118,20 @@ async function saveMetrics() {
   }
   saving.value = true
   try {
-    await api.saveMetrics(id, form.value)
-    toast.value = '已保存本期指标'
-    await load()
-    prefill()
+    // period_end 没有任何输入控件（界面上只有起始日期），属于死字段，不再随提交带出去
+    const { period_end, value, interactions, fans_total, posts, ...rest } = form.value
+    await api.saveMetrics(id, {
+      ...rest,
+      value: num(value),
+      interactions: num(interactions),
+      fans_total: num(fans_total),
+      posts: num(posts)
+    })
+    notify('已保存本期指标')
+    // load 里的 prefill 有条件，这里显式要求它重置一次，省掉保存后再单独调一遍
+    await load(true)
   } catch (e) {
-    toast.value = `保存失败：${e.message}`
+    notify(`保存失败：${e.message}`, 'error')
   } finally {
     saving.value = false
   }
@@ -113,13 +139,13 @@ async function saveMetrics() {
 
 async function runDiagnose() {
   diagnosing.value = true
-  toast.value = 'AI 诊断中…'
+  notify('AI 诊断中…')
   try {
     await api.diagnose(id)
     await load()
-    toast.value = '诊断完成'
+    notify('诊断完成')
   } catch (e) {
-    toast.value = `诊断失败：${e.message}`
+    notify(`诊断失败：${e.message}`, 'error')
   } finally {
     diagnosing.value = false
   }
@@ -130,9 +156,9 @@ async function toTopic(item) {
     const r = await api.diagItemToTopic(item.id)
     item.to_topic_id = r.data.id
     item.adopted = 1
-    toast.value = r.message
+    notify(r.message)
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -142,7 +168,7 @@ async function toggleAdopt(item) {
     await api.toggleDiagAdopt(item.id, next)
     item.adopted = next
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -165,9 +191,9 @@ async function setFlag(flag) {
   try {
     await api.setAccountFlag(id, flag, note)
     await load()
-    toast.value = flag ? '已标记，预警已生效' : '已取消标记'
+    notify(flag ? '已标记，预警已生效' : '已取消标记')
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -184,7 +210,9 @@ onMounted(load)
     desc="指标录入 → 健康分 → 历史对比 → AI 诊断 → 建议一键转选题（双引擎在这里闭合）。"
     step="FR-10 ~ FR-14 · Step 8"
   >
-    <p v-if="loading" class="py-10 text-center text-[13px] text-muted">加载中…</p>
+    <!-- 加载失败时 data 还是 null，必须单独给一条失败分支，否则下面的模板取值会崩 -->
+    <p v-if="loadError" class="py-10 text-center text-[13px] text-danger">{{ loadError }}</p>
+    <p v-else-if="loading" class="py-10 text-center text-[13px] text-muted">加载中…</p>
 
     <template v-else>
       <!-- 异常预警：独立成条，放在最上面，进入页面第一眼就看到 -->
@@ -400,13 +428,13 @@ onMounted(load)
           </div>
 
           <p v-if="metrics.length < 2" class="text-[12px] text-muted">先录满 2 期，才有对比基准</p>
-          <p v-else-if="!data.diagnosisItems.length" class="text-[12px] text-muted">
+          <p v-else-if="!diagnosisItems.length" class="text-[12px] text-muted">
             还没诊断过。诊断会给出 3 条可执行的改进建议。
           </p>
 
           <ul v-else class="flex flex-col gap-2">
             <li
-              v-for="it in data.diagnosisItems"
+              v-for="it in diagnosisItems"
               :key="it.id"
               class="rounded-lg border border-line p-3"
             >
@@ -448,6 +476,8 @@ onMounted(load)
       </div>
     </template>
 
-    <p v-if="toast" class="mt-3 text-[12px] text-muted">{{ toast }}</p>
+    <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
+      {{ toast.text }}
+    </p>
   </PageShell>
 </template>

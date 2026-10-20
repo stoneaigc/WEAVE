@@ -2,12 +2,10 @@
  * 本轮补的四项走查（FR-04 调优 / FR-07 自定义源 / FR-02 排名序 / FR-10 二次确认）
  * 用法：node flow7.mjs <输出目录>
  */
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
 
-const require = createRequire('F:/Program_Files/nodejs/node_global/node_modules/@playwright/cli/')
-const { chromium } = require('playwright-core')
+import { chromium } from './playwright.js'
 
 const OUT = path.resolve(process.argv[2] || '.')
 const BASE = 'http://localhost:8787'

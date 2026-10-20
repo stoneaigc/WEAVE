@@ -1,9 +1,7 @@
 /** FR-08 走查：素材区按需补搜 → 转选题 → 按来源筛选 → 删除 */
-import { createRequire } from 'node:module'
 import path from 'node:path'
 
-const require = createRequire('F:/Program_Files/nodejs/node_global/node_modules/@playwright/cli/')
-const { chromium } = require('playwright-core')
+import { chromium } from './playwright.js'
 
 const OUT = path.resolve(process.argv[2] || '.')
 const BASE = 'http://localhost:8787'

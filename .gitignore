@@ -21,9 +21,11 @@ data/
 .DS_Store
 Thumbs.db
 
-# UI 走查产物（截图与快照；脚本本身在 tools/walkthrough，会入库）
+# UI 走查产物：截图、报告、导出样例都不进仓库
+# （脚本本身在 tools/walkthrough，是入库的）
 .walkthrough/
 
 # 走查产物：截图与导出样例不进仓库（脚本要入库，截图不要）
 tools/walkthrough/*.png
+tools/walkthrough/*.json
 tools/walkthrough/export-*.md

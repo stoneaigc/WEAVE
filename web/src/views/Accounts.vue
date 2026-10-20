@@ -1,15 +1,17 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { api } from '../api.js'
+import { useToast } from '../utils/toast.js'
 import PageShell from '../components/PageShell.vue'
 import Pagination from '../components/Pagination.vue'
 
 const DEFAULT_PAGING = { page: 1, perPage: 8, total: 0, totalPages: 1, from: 0, to: 0 }
 
+const { toast, notify } = useToast()
+
 const items = ref([])
 const paging = ref({ ...DEFAULT_PAGING })
 const loading = ref(false)
-const toast = ref('')
 
 const creating = ref(false)
 const form = ref({ platform: '', name: '' })
@@ -21,21 +23,24 @@ async function load(page = paging.value.page, perPage = paging.value.perPage) {
     items.value = data.items
     paging.value = data.pagination
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   } finally {
     loading.value = false
   }
 }
 
 async function submit() {
-  if (!form.value.platform.trim() || !form.value.name.trim()) return
+  const name = form.value.name.trim()
+  const platformName = form.value.platform.trim()
+  if (!platformName || !name) return
   try {
-    await api.createAccount({ platform: form.value.platform.trim(), name: form.value.name.trim() })
+    await api.createAccount({ platform: platformName, name })
     form.value = { platform: '', name: '' }
     creating.value = false
     await load()
+    notify(`已添加「${platformName} / ${name}」`)
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -44,8 +49,9 @@ async function remove(a) {
   try {
     await api.deleteAccount(a.id)
     await load()
+    notify('已删除')
   } catch (e) {
-    toast.value = e.message
+    notify(e.message, 'error')
   }
 }
 
@@ -53,7 +59,8 @@ const levelClass = (lv) =>
   ({ healthy: 'text-ok', warning: 'text-warn', danger: 'text-danger' }[lv] || 'text-muted')
 const levelLabel = (lv) => ({ healthy: '健康', warning: '需关注', danger: '预警' }[lv] || '数据不足')
 
-const pct = (r) => `${r >= 0 ? '+' : ''}${((r - 1) * 100).toFixed(0)}%`
+// 传进来的是环比 ratio（1 = 持平），判据要和 (r - 1) 的量纲对齐，写成 r >= 0 会永远为正、输出 "+-50%"
+const pct = (r) => `${r >= 1 ? '+' : ''}${((r - 1) * 100).toFixed(0)}%`
 
 /** 预警取最紧急的 2 条展示，剩下的折叠成计数，避免卡片被撑爆 */
 const topAlerts = (a) => (a.alerts || []).slice(0, 2)
@@ -175,6 +182,8 @@ onMounted(() => load())
     </div>
 
     <Pagination :pagination="paging" :sizes="[4, 8, 20]" @change="(p) => load(p.page, p.perPage)" />
-    <p v-if="toast" class="mt-3 text-[12px] text-danger">{{ toast }}</p>
+    <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
+      {{ toast.text }}
+    </p>
   </PageShell>
 </template>
