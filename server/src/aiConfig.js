@@ -7,7 +7,7 @@ const MODELS_CACHE_PATH = path.join(DATA_DIR, 'model-cache.json')
 
 export const PRESETS = [
   {
-    label: 'Fit2Cloud 网关（当前使用）',
+    label: 'Fit2Cloud 网关',
     base_url: 'https://ai.fit2cloud.cn/gateway/v1',
     model_draft: 'f2c-auto',
     model_diagnose: 'f2c-auto',

@@ -1,10 +1,21 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../api.js'
+import { useToast } from '../utils/toast.js'
 import PageShell from '../components/PageShell.vue'
 
+const { toast, notify } = useToast()
 const form = ref({ base_url: '', api_key: '', model_draft: '', model_diagnose: '' })
 const presets = ref([])
+
+/**
+ * 下拉里「自定义」的哨兵值。它不是真实服务商，只用来表示
+ * 「这条地址不来自任何预设，是用户自己填的」这种状态。
+ */
+const CUSTOM = '__custom__'
+const CUSTOM_NOTE = '自定义：填一个 OpenAI 兼容的服务地址，保存后从清单里选模型'
+const selectedPreset = ref('')
+
 const mask = ref('')
 const configured = ref(false)
 const localMode = ref(false)
@@ -16,7 +27,6 @@ const modelsLoaded = ref(false)
 const saving = ref(false)
 const pulling = ref(false)
 const testing = ref(false)
-const toast = ref('')
 const presetNote = ref('')
 
 // 每个被选中的模型各自一条测试结论
@@ -65,26 +75,81 @@ async function load() {
     mask.value = data.api_key_masked || ''
     configured.value = data.configured
     localMode.value = data.needs_key === false
+    // 回填下拉选中项：按已存的地址反查，认不出来就落到「自定义」
+    selectedPreset.value = matchPreset(form.value.base_url)
     if (data.configured) pullModels(false)
   } catch (e) {
-    toast.value = `加载失败：${e.message}`
+    notify(`加载失败：${e.message}`, 'error')
   }
 }
 
-function applyPreset(p) {
-  form.value.base_url = p.base_url
-  form.value.model_draft = p.model_draft
-  form.value.model_diagnose = p.model_diagnose
-  presetNote.value = p.note || ''
+/** 比 URL 时忽略尾部斜杠与大小写，否则「/v1」和「/v1/」会被当成两家 */
+function sameUrl(a, b) {
+  const norm = (u) => String(u || '').trim().replace(/\/+$/, '').toLowerCase()
+  return norm(a) === norm(b) && norm(a) !== ''
+}
+
+/** 拿库里存的地址反查是哪家预设；查不到就是自定义 */
+function matchPreset(baseUrl) {
+  if (!baseUrl) return ''
+  const hit = presets.value.find((p) => sameUrl(p.base_url, baseUrl))
+  return hit ? hit.label : CUSTOM
+}
+
+function resetModelState() {
   modelsLoaded.value = false
   modelOptions.value = []
   testResults.value = {}
 }
 
+function applyPreset(p) {
+  selectedPreset.value = p.label
+  form.value.base_url = p.base_url
+  form.value.model_draft = p.model_draft
+  form.value.model_diagnose = p.model_diagnose
+  presetNote.value = p.note || ''
+  resetModelState()
+}
+
+/**
+ * 自定义：先把预设带出来的地址与模型清空，让用户自己填。
+ * 模型名是先验知识，这里不猜——填完地址拉清单，从清单里选。
+ */
+function applyCustom() {
+  selectedPreset.value = CUSTOM
+  form.value.base_url = ''
+  form.value.model_draft = ''
+  form.value.model_diagnose = ''
+  presetNote.value = CUSTOM_NOTE
+  resetModelState()
+}
+
+/**
+ * 用户手改地址后，下拉要跟着说实话：地址仍属于某家预设就选它，
+ * 改成别的就落到「自定义」。否则会出现「下拉写着 DeepSeek、地址却是别家」。
+ * 只改选中项与提示，不动用户已经填好的字段。
+ */
+function syncPresetFromUrl(url) {
+  // 显式接住输入值：@input 与 v-model 绑在同一事件上，不宜假设哪个先跑
+  const next = matchPreset(url ?? form.value.base_url)
+  if (next === selectedPreset.value) return
+  selectedPreset.value = next
+  const p = presets.value.find((x) => x.label === next)
+  presetNote.value = p ? p.note || '' : next === CUSTOM ? CUSTOM_NOTE : ''
+}
+
+function onPresetChange() {
+  if (selectedPreset.value === CUSTOM) {
+    applyCustom()
+    return
+  }
+  const p = presets.value.find((x) => x.label === selectedPreset.value)
+  if (p) applyPreset(p)
+}
+
 /** 第 1 步：地址与 Key 先落盘，否则后端没凭据去拉清单 */
 async function saveAndPull() {
   saving.value = true
-  toast.value = ''
   try {
     const { data } = await api.saveAiSettings(form.value)
     mask.value = data.api_key_masked
@@ -92,9 +157,9 @@ async function saveAndPull() {
     localMode.value = data.needs_key === false
     form.value.api_key = ''
     await pullModels(true)
-    toast.value = modelsLoaded.value ? '已保存，模型清单已拉取' : '已保存，但拉取清单失败'
+    notify(modelsLoaded.value ? '已保存，模型清单已拉取' : '已保存，但拉取清单失败')
   } catch (e) {
-    toast.value = `保存失败：${e.message}`
+    notify(`保存失败：${e.message}`, 'error')
   } finally {
     saving.value = false
   }
@@ -108,10 +173,15 @@ async function pullModels(force = false) {
     modelOptions.value = data.models || []
     modelNotes.value = data.notes || {}
     modelsLoaded.value = modelOptions.value.length > 0
-    if (!modelsLoaded.value) toast.value = '服务端返回了空清单'
+    // 自定义模式下用户不可能预先知道模型名，拉到清单后先替他落一个，
+    // 否则「成稿模型」会是个空下拉，卡在第 2 步
+    if (!form.value.model_draft && modelOptions.value.length) {
+      form.value.model_draft = modelOptions.value[0]
+    }
+    if (!modelsLoaded.value) notify('服务端返回了空清单', 'error')
   } catch (e) {
     modelsLoaded.value = false
-    toast.value = `拉取模型列表失败：${e.message}`
+    notify(`拉取模型列表失败：${e.message}`, 'error')
   } finally {
     pulling.value = false
   }
@@ -143,9 +213,9 @@ async function confirm() {
     })
     configured.value = data.configured
     mask.value = data.api_key_masked || mask.value
-    toast.value = '已确认使用该模型'
+    notify('已确认使用该模型')
   } catch (e) {
-    toast.value = `保存失败：${e.message}`
+    notify(`保存失败：${e.message}`, 'error')
   } finally {
     saving.value = false
   }
@@ -160,9 +230,9 @@ async function clearKey() {
     modelsLoaded.value = false
     modelOptions.value = []
     testResults.value = {}
-    toast.value = '已清除 API Key'
+    notify('已清除 API Key')
   } catch (e) {
-    toast.value = `清除失败：${e.message}`
+    notify(`清除失败：${e.message}`, 'error')
   }
 }
 
@@ -182,15 +252,17 @@ onMounted(load)
           <span class="mr-1 rounded bg-brand/10 px-1.5 py-0.5 text-[11px] text-brand">1</span>
           接口地址与密钥
         </p>
-        <div class="mb-2 flex flex-wrap gap-2">
-          <button
-            v-for="p in presets"
-            :key="p.label"
-            class="rounded-lg border border-line px-3 py-1.5 text-[12px] hover:border-brand hover:text-brand"
-            @click="applyPreset(p)"
+        <div class="mb-3">
+          <label class="mb-1 block text-[12px] text-muted">服务商</label>
+          <select
+            v-model="selectedPreset"
+            class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+            @change="onPresetChange"
           >
-            {{ p.label }}
-          </button>
+            <option value="" disabled>选择服务商…</option>
+            <option v-for="p in presets" :key="p.label" :value="p.label">{{ p.label }}</option>
+            <option :value="CUSTOM">自定义（自己填地址）</option>
+          </select>
         </div>
         <p v-if="presetNote" class="mb-2 text-[11px] text-brand">{{ presetNote }}</p>
 
@@ -201,6 +273,7 @@ onMounted(load)
               v-model="form.base_url"
               placeholder="https://xxx/v1"
               class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+              @input="syncPresetFromUrl($event.target.value)"
             />
           </div>
           <div>
@@ -255,6 +328,9 @@ onMounted(load)
                 class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
                 @change="resetTests"
               >
+                <option v-if="!modelOptions.includes(form.model_draft)" value="" disabled>
+                  请选择模型
+                </option>
                 <option v-for="m in modelOptions" :key="m" :value="m">{{ m }}</option>
               </select>
               <p v-if="modelNotes[form.model_draft]" class="mt-1 text-[11px] text-warn">
@@ -327,7 +403,9 @@ onMounted(load)
         <span v-if="!allTestedOk" class="text-[11px] text-muted">需先测试通过才能确认</span>
       </div>
 
-      <p v-if="toast" class="mt-3 text-[12px] text-muted">{{ toast }}</p>
+      <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
+        {{ toast.text }}
+      </p>
     </div>
   </PageShell>
 </template>
