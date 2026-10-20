@@ -7,6 +7,11 @@ import PageShell from '../components/PageShell.vue'
 import Pagination from '../components/Pagination.vue'
 
 const DEFAULT_PAGING = { page: 1, perPage: 20, total: 0, totalPages: 1, from: 0, to: 0 }
+/**
+ * 飙升榜在 1/3 宽的右栏里：太短不够看，太长就是一面灰字墙。
+ * 10 条配极简翻页，整块高度不到左栏的一半，不会和左栏抢视线。
+ */
+const RISING_PER_PAGE = 10
 const { toast, notify } = useToast()
 
 /**
@@ -30,7 +35,7 @@ const byPlatform = ref([])
 const items = ref([])
 const rising = ref([])
 const paging = ref({ ...DEFAULT_PAGING })
-const risingPaging = ref({ ...DEFAULT_PAGING })
+const risingPaging = ref({ ...DEFAULT_PAGING, perPage: RISING_PER_PAGE })
 const platform = ref('')
 const keyword = ref('')
 const sort = ref('norm')
@@ -315,13 +320,16 @@ onMounted(async () => {
             再加一个序号占一列，和百度那条「第 N 位」并列时就成了三个打架的数字。
             hover 底色只是给密集列表一个扫读落点，光标保持 default——整行不可点，
             给 pointer 是在骗用户可以点。
+
+            垂直用 items-center 而不是 items-start：右侧是「条 + 数字」两行，
+            按 top 对齐会比左侧单行标题多探出 8px，整列看起来就毛毛躁躁。
           -->
           <li
             v-for="it in items"
             :key="it.id"
-            class="flex items-start gap-3 py-2.5 transition-colors hover:bg-canvas"
+            class="flex items-center gap-3 py-2.5 transition-colors hover:bg-canvas"
           >
-            <span class="mt-0.5 shrink-0 rounded bg-brand/10 px-1.5 py-0.5 text-[12px] text-brand-ink">
+            <span class="shrink-0 rounded bg-brand/10 px-1.5 py-0.5 text-[12px] text-brand-ink">
               {{ it.platform }}
             </span>
             <div class="min-w-0 flex-1">
@@ -337,19 +345,30 @@ onMounted(async () => {
               <span v-else class="text-[13px]">{{ it.title }}</span>
               <p v-if="it.summary" class="mt-0.5 truncate text-[12px] text-muted">{{ it.summary }}</p>
             </div>
-            <div class="w-24 shrink-0 text-right">
-              <div class="h-1.5 w-full overflow-hidden rounded bg-line">
+            <!--
+              条与数字必须同一行。原来是「条在上、数字在下」两行块，
+              行垂直居中后 6px 的条被推到标题上沿，看着像属于上一行；
+              改成顶对齐又会让块比单行标题多探出 8px，整列毛毛躁躁。
+              并排之后整行只有一条基线，没有这个问题。
+              数字定宽（tabular-nums + w-14），条的宽度才不会随「1209.6万 / 第 1 位」抖动。
+            -->
+            <div class="flex w-28 shrink-0 items-center gap-1.5">
+              <div class="h-1.5 flex-1 overflow-hidden rounded bg-line">
                 <div class="h-full bg-brand" :style="{ width: it.heat_norm + '%' }" />
               </div>
-              <p
-                class="mt-1 text-[12px] text-muted"
+              <span
+                class="w-14 shrink-0 text-right text-[12px] tabular-nums text-muted"
                 :title="it.heat_kind === 'rank' ? '该源没有原生热度值，这里显示的是榜位排名序' : ''"
               >
                 {{ it.heat_kind === 'rank' ? rankLabel(it) : humanHeat(it.heat_raw) }}
-              </p>
+              </span>
             </div>
+            <!--
+              20 行 20 个描边按钮会连成一条竖线，把列表压成表格。
+              平时只留浅色文字，指到哪行哪行的按钮才显形。
+            -->
             <button
-              class="shrink-0 rounded border border-line px-2 py-1 text-[12px] hover:border-brand-ink hover:text-brand-ink"
+              class="shrink-0 rounded border border-transparent px-2 py-1 text-[12px] text-muted transition-colors hover:border-line hover:text-brand-ink"
               @click="toTopic(it)"
             >
               转选题
@@ -368,19 +387,19 @@ onMounted(async () => {
           <p v-if="!rising.length" class="py-4 text-center text-[12px] text-muted">
             需要至少两轮采集才有对比基准
           </p>
-          <ul v-else class="flex flex-col gap-2">
+          <ul v-else class="flex flex-col gap-1.5">
+            <!--
+              百分比原来是个带底色的胶囊，宽度随位数变（+9% 与 +1596% 差一倍多），
+              下面的标题就跟着忽左忽右。换成定宽右对齐的数字后，标题左边缘是一条直线。
+            -->
             <li v-for="r in rising" :key="r.id" class="flex items-center gap-2">
-              <span class="shrink-0 rounded bg-warn/15 px-1.5 py-0.5 text-[12px] text-warn">
+              <span class="w-12 shrink-0 text-right text-[12px] tabular-nums text-warn">
                 +{{ r.rate.toFixed(0) }}%
               </span>
               <span class="truncate text-[12px]">{{ r.title }}</span>
             </li>
           </ul>
-          <Pagination
-            :pagination="risingPaging"
-            :sizes="[5, 10, 20]"
-            @change="onRisingPagingChange"
-          />
+          <Pagination :pagination="risingPaging" mini :busy="loading" @change="onRisingPagingChange" />
         </div>
 
         <!--
