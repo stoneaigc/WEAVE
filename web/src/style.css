@@ -2,10 +2,18 @@
 
 @theme {
   --color-brand: #e2533b;
+  /* 品牌红在白底上只有 3.79:1，做不了正文。文字场景一律用这个加深版本。 */
+  --color-brand-ink: #b8381f;
   --color-brand-bg: #fce8e2;
-  --color-ok: #2ba471;
-  --color-warn: #e37318;
-  --color-danger: #d54941;
+  /*
+   * 语义色是当正文用的（健康度、占比差、报错文案），不是只做徽章底色，
+   * 所以必须满足 4.5:1——原色 #2ba471 / #e37318 / #d54941 在白底上只有 3.1~4.3:1。
+   * 取值不是手调出来的：按同色相逐步压暗，取满足全部四种底色的最浅解
+   * （白底 / 画布底 / 自身 10% 底 / 自身 15% 底，全部 ≥4.5:1）。
+   */
+  --color-ok: #1f7651;
+  --color-warn: #a15211;
+  --color-danger: #b53e37;
   --color-ink: #1a1c1f;
   --color-muted: #6b7280;
   --color-line: #e8eaed;
@@ -24,4 +32,27 @@ body {
   color: var(--color-ink);
   font-family: 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+/*
+ * 键盘焦点必须看得见。项目里有多处用品牌红表达「选中」，
+ * 浏览器默认的蓝框压在红色上几乎分辨不出来，所以统一成深品牌色 + 2px 偏移，
+ * 满足非文字 UI 组件的 3:1 要求。
+ * 用 :focus-visible 而不是 :focus——鼠标点击不该弹一圈轮廓。
+ */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-brand-ink);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

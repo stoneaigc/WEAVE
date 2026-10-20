@@ -252,19 +252,19 @@ onMounted(() => load())
     <div class="mb-3 flex items-center gap-2">
       <button
         class="rounded-lg px-3 py-1.5 text-[13px]"
-        :class="view === 'topics' ? 'bg-brand text-white' : 'border border-line'"
+        :class="view === 'topics' ? 'bg-brand-ink text-white' : 'border border-line'"
         @click="switchView('topics')"
       >
         选题池
       </button>
       <button
         class="rounded-lg px-3 py-1.5 text-[13px]"
-        :class="view === 'materials' ? 'bg-brand text-white' : 'border border-line'"
+        :class="view === 'materials' ? 'bg-brand-ink text-white' : 'border border-line'"
         @click="switchView('materials')"
       >
-        素材区<span v-if="matStats.total" class="ml-1 text-[11px] opacity-70">{{ matStats.total }}</span>
+        素材区<span v-if="matStats.total" class="ml-1 text-[12px] opacity-70">{{ matStats.total }}</span>
       </button>
-      <span class="text-[11px] text-muted">
+      <span class="text-[12px] text-muted">
         素材区 = 关键词触发的公众号文章检索，只在这、不进热榜排序
       </span>
     </div>
@@ -310,7 +310,7 @@ onMounted(() => load())
             </select>
           </label>
           <button
-            class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+            class="rounded-lg bg-brand-ink px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
             :disabled="mpSearching || !mpAvailable"
             @click="mpSearch"
           >
@@ -329,11 +329,11 @@ onMounted(() => load())
             class="w-48 rounded-lg border border-line px-3 py-1.5 text-[13px] outline-none focus:border-brand"
             @keyup.enter="loadMaterials(1)"
           />
-          <span class="text-[11px] text-muted">
+          <span class="text-[12px] text-muted">
             共 {{ matStats.total }} 篇 · 已转选题 {{ matStats.used }} · {{ matStats.keywords }} 个检索词
           </span>
           <button
-            class="ml-auto rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+            class="ml-auto rounded-lg bg-brand-ink px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
             :disabled="!matChecked.length"
             @click="adoptChecked"
           >
@@ -356,12 +356,12 @@ onMounted(() => load())
                 :href="safeUrl(m.url)"
                 target="_blank"
                 rel="noopener"
-                class="text-[13px] font-medium hover:text-brand"
+                class="text-[13px] font-medium hover:text-brand-ink"
                 >{{ m.title }}</a
               >
               <p v-else class="text-[13px] font-medium">{{ m.title }}</p>
-              <p v-if="m.summary" class="mt-0.5 line-clamp-2 text-[11px] text-muted">{{ m.summary }}</p>
-              <p class="mt-0.5 text-[11px] text-muted">
+              <p v-if="m.summary" class="mt-0.5 line-clamp-2 text-[12px] text-muted">{{ m.summary }}</p>
+              <p class="mt-0.5 text-[12px] text-muted">
                 {{ m.source_account || '公众号' }}<span v-if="m.published_at"> · {{ m.published_at }}</span>
                 · 检索词「{{ m.keyword }}」
                 <span v-if="m.topic_id" class="ml-1 text-ok">已转选题</span>
@@ -369,13 +369,13 @@ onMounted(() => load())
             </div>
             <div class="flex shrink-0 gap-1">
               <button
-                class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
                 @click="matToTopic(m)"
               >
                 转选题
               </button>
               <button
-                class="rounded border border-line px-2 py-1 text-[11px] hover:text-danger"
+                class="rounded border border-line px-2 py-1 text-[12px] hover:text-danger"
                 @click="removeMat(m)"
               >
                 删
@@ -395,7 +395,7 @@ onMounted(() => load())
         v-for="t in TABS"
         :key="t.key"
         class="rounded-lg border px-2.5 py-1 text-[12px]"
-        :class="status === t.key ? 'border-brand text-brand' : 'border-line'"
+        :class="status === t.key ? 'border-brand text-brand-ink' : 'border-line'"
         @click="setStatus(t.key)"
       >
         {{ t.label }}<span class="ml-1 text-muted">{{ t.key ? counts[t.key] : counts.all }}</span>
@@ -404,6 +404,7 @@ onMounted(() => load())
       <div class="ml-auto flex items-center gap-2">
         <select
           v-model="origin"
+          aria-label="按来源筛选选题"
           class="rounded-lg border border-line px-2 py-1.5 text-[12px] outline-none"
           @change="onOriginChange"
         >
@@ -411,6 +412,7 @@ onMounted(() => load())
         </select>
         <input
           v-model="keyword"
+          aria-label="搜索选题"
           placeholder="搜索选题"
           class="w-40 rounded-lg border border-line px-3 py-1.5 text-[13px] outline-none focus:border-brand"
           @keyup.enter="load(1)"
@@ -419,7 +421,7 @@ onMounted(() => load())
           + 手工录入
         </button>
         <button
-          class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+          class="rounded-lg bg-brand-ink px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
           :disabled="suggesting"
           @click="aiSuggest"
         >
@@ -439,7 +441,7 @@ onMounted(() => load())
         </div>
       </label>
       <div class="mt-2 flex gap-2">
-        <button class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white" @click="adopt">
+        <button class="rounded-lg bg-brand-ink px-3 py-1.5 text-[12px] text-white" @click="adopt">
           收录所选
         </button>
         <button class="rounded-lg border border-line px-3 py-1.5 text-[12px]" @click="suggestions = []">
@@ -462,7 +464,7 @@ onMounted(() => load())
         class="mb-2 w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
       />
       <div class="flex gap-2">
-        <button class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white" @click="submitNew">
+        <button class="rounded-lg bg-brand-ink px-3 py-1.5 text-[12px] text-white" @click="submitNew">
           加入选题池
         </button>
         <button class="rounded-lg border border-line px-3 py-1.5 text-[12px]" @click="creating = false">
@@ -479,20 +481,20 @@ onMounted(() => load())
 
       <ul v-else class="divide-y divide-line">
         <li v-for="it in items" :key="it.id" class="flex items-start gap-3 py-3">
-          <span class="mt-0.5 w-10 shrink-0 text-[11px] text-muted">{{ originTag(it) }}</span>
+          <span class="mt-0.5 w-10 shrink-0 text-[12px] text-muted">{{ originTag(it) }}</span>
           <div class="min-w-0 flex-1">
             <p class="cursor-pointer text-[13px] font-medium" @dblclick="toWorkspace(it)">
               {{ it.title }}
             </p>
-            <p v-if="it.note || it.summary" class="mt-0.5 truncate text-[11px] text-muted">
+            <p v-if="it.note || it.summary" class="mt-0.5 truncate text-[12px] text-muted">
               {{ it.note || it.summary }}
             </p>
           </div>
           <span
-            class="shrink-0 rounded px-1.5 py-0.5 text-[11px]"
+            class="shrink-0 rounded px-1.5 py-0.5 text-[12px]"
             :class="{
               'bg-line text-muted': it.status === 'pending' || it.status === 'discarded',
-              'bg-brand/10 text-brand': it.status === 'selected',
+              'bg-brand/10 text-brand-ink': it.status === 'selected',
               'bg-warn/15 text-warn': it.status === 'drafting',
               'bg-ok/15 text-ok': it.status === 'done'
             }"
@@ -502,32 +504,32 @@ onMounted(() => load())
           <div class="flex shrink-0 gap-1">
             <button
               v-if="STATUS[it.status]?.next"
-              class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+              class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
               @click="move(it, STATUS[it.status].next)"
             >
               {{ STATUS[it.status].nextLabel }}
             </button>
             <button
-              class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+              class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
               @click="useKeyword(it.title)"
             >
               补搜素材
             </button>
             <button
-              class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+              class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
               @click="toWorkspace(it)"
             >
               去写
             </button>
             <button
               v-if="it.status !== 'discarded'"
-              class="rounded border border-line px-2 py-1 text-[11px] hover:text-danger"
+              class="rounded border border-line px-2 py-1 text-[12px] hover:text-danger"
               @click="move(it, 'discarded')"
             >
               放弃
             </button>
             <button
-              class="rounded border border-line px-2 py-1 text-[11px] hover:text-danger"
+              class="rounded border border-line px-2 py-1 text-[12px] hover:text-danger"
               @click="remove(it)"
             >
               删

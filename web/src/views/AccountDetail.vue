@@ -224,20 +224,20 @@ onMounted(load)
           </p>
           <div class="flex gap-1">
             <button
-              class="rounded border border-line px-2 py-1 text-[11px] hover:border-warn hover:text-warn"
+              class="rounded border border-line px-2 py-1 text-[12px] hover:border-warn hover:text-warn"
               @click="setFlag('limited')"
             >
               标记疑似限流
             </button>
             <button
-              class="rounded border border-line px-2 py-1 text-[11px] hover:border-danger hover:text-danger"
+              class="rounded border border-line px-2 py-1 text-[12px] hover:border-danger hover:text-danger"
               @click="setFlag('violation')"
             >
               标记违规
             </button>
             <button
               v-if="account.flag"
-              class="rounded border border-line px-2 py-1 text-[11px] hover:text-muted"
+              class="rounded border border-line px-2 py-1 text-[12px] hover:text-muted"
               @click="setFlag(null)"
             >
               取消标记
@@ -282,7 +282,7 @@ onMounted(load)
                 <div class="h-full bg-brand" :style="{ width: v.score + '%' }" />
               </div>
             </div>
-            <p class="mt-1 text-[11px] text-muted">
+            <p class="mt-1 text-[12px] text-muted">
               稳定性：波动系数 {{ health.stability.cv }}，扣 {{ health.stability.penalty }} 分
             </p>
           </div>
@@ -294,7 +294,7 @@ onMounted(load)
           <p v-if="!compare" class="text-[12px] text-muted">至少 2 期数据才能对比</p>
           <template v-else>
             <div class="mb-3">
-              <p class="text-[11px] text-muted">本期主指标</p>
+              <p class="text-[12px] text-muted">本期主指标</p>
               <p class="text-[18px] font-semibold">{{ compare.current }}</p>
             </div>
             <div class="flex flex-col gap-2 text-[12px]">
@@ -311,7 +311,7 @@ onMounted(load)
                 </span>
               </div>
             </div>
-            <p class="mt-2 text-[11px] text-muted">不跟别人比，只跟自己的峰值与近期水平比</p>
+            <p class="mt-2 text-[12px] text-muted">不跟别人比，只跟自己的峰值与近期水平比</p>
           </template>
         </div>
 
@@ -328,7 +328,7 @@ onMounted(load)
               :title="`${m.period_start}：${m.value}`"
             />
           </div>
-          <p v-if="metrics.length" class="mt-2 text-[11px] text-muted">
+          <p v-if="metrics.length" class="mt-2 text-[12px] text-muted">
             {{ metrics[metrics.length - 1].period_start }} 最新
           </p>
         </div>
@@ -338,7 +338,7 @@ onMounted(load)
         <!-- 录入 -->
         <div class="rounded-xl border border-line bg-white p-5">
           <p class="mb-1 text-[13px] font-medium">录入本期指标</p>
-          <p class="mb-3 text-[11px] text-muted">只填 4 个字段，2 分钟搞定</p>
+          <p class="mb-3 text-[12px] text-muted">只填 4 个字段，2 分钟搞定</p>
 
           <div class="mb-2 flex gap-2">
             <select v-model="form.period" class="rounded-lg border border-line px-2 py-1.5 text-[12px]">
@@ -376,12 +376,12 @@ onMounted(load)
             placeholder="本期发文数"
             class="mb-3 w-full rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand"
           />
-          <p v-if="wildDiffs().length" class="mb-2 text-[11px] leading-relaxed text-warn">
+          <p v-if="wildDiffs().length" class="mb-2 text-[12px] leading-relaxed text-warn">
             与上一期差 5 倍以上，保存时会再确认一次：
             <span v-for="(w, i) in wildDiffs()" :key="i" class="block">{{ w }}</span>
           </p>
           <button
-            class="w-full rounded-lg bg-brand py-2 text-[13px] text-white disabled:opacity-50"
+            class="w-full rounded-lg bg-brand-ink py-2 text-[13px] text-white disabled:opacity-50"
             :disabled="saving"
             @click="saveMetrics"
           >
@@ -401,12 +401,12 @@ onMounted(load)
             >
               <div>
                 <p class="font-medium">{{ m.period_start }}</p>
-                <p class="text-[11px] text-muted">
+                <p class="text-[12px] text-muted">
                   {{ m.primary_metric || '主指标' }} {{ m.value }} · 互动 {{ m.interactions }} · 粉丝
                   {{ m.fans_total }} · 发文 {{ m.posts }}
                 </p>
               </div>
-              <button class="ml-2 text-[11px] text-muted hover:text-danger" @click="removeMetric(m)">
+              <button class="ml-2 text-[12px] text-muted hover:text-danger" @click="removeMetric(m)">
                 删
               </button>
             </li>
@@ -418,7 +418,7 @@ onMounted(load)
           <div class="mb-3 flex items-center justify-between">
             <p class="text-[13px] font-medium">AI 诊断</p>
             <button
-              class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+              class="rounded-lg bg-brand-ink px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
               :disabled="diagnosing || metrics.length < 2"
               :title="metrics.length < 2 ? '至少 2 期数据才能诊断' : ''"
               @click="runDiagnose"
@@ -440,7 +440,7 @@ onMounted(load)
             >
               <div class="flex items-center gap-2">
                 <span
-                  class="rounded px-1.5 py-0.5 text-[11px]"
+                  class="rounded px-1.5 py-0.5 text-[12px]"
                   :class="{
                     'bg-danger/15 text-danger': it.priority === 'high',
                     'bg-warn/15 text-warn': it.priority === 'medium',
@@ -451,19 +451,19 @@ onMounted(load)
                 </span>
                 <p class="text-[12px] font-medium">{{ it.problem }}</p>
               </div>
-              <p class="mt-1 text-[11px] text-muted">依据：{{ it.basis }}</p>
-              <p class="mt-0.5 text-[11px]">动作：{{ it.action }}</p>
+              <p class="mt-1 text-[12px] text-muted">依据：{{ it.basis }}</p>
+              <p class="mt-0.5 text-[12px]">动作：{{ it.action }}</p>
               <div class="mt-2 flex gap-1">
                 <button
                   v-if="!it.to_topic_id"
-                  class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                  class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
                   @click="toTopic(it)"
                 >
                   转为选题
                 </button>
-                <span v-else class="rounded bg-ok/15 px-2 py-1 text-[11px] text-ok">已转选题</span>
+                <span v-else class="rounded bg-ok/15 px-2 py-1 text-[12px] text-ok">已转选题</span>
                 <button
-                  class="rounded border border-line px-2 py-1 text-[11px]"
+                  class="rounded border border-line px-2 py-1 text-[12px]"
                   :class="it.adopted ? 'bg-ok/10 text-ok' : ''"
                   @click="toggleAdopt(it)"
                 >

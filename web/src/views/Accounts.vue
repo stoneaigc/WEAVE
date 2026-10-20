@@ -96,7 +96,7 @@ onMounted(() => load())
         placeholder="账号名"
         class="w-48 rounded-lg border border-line px-3 py-1.5 text-[13px] outline-none focus:border-brand"
       />
-      <button class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white" @click="submit">添加</button>
+      <button class="rounded-lg bg-brand-ink px-3 py-1.5 text-[12px] text-white" @click="submit">添加</button>
       <button class="rounded-lg border border-line px-3 py-1.5 text-[12px]" @click="creating = false">
         取消
       </button>
@@ -136,7 +136,7 @@ onMounted(() => load())
         <p class="mt-4 text-[28px] font-semibold" :class="levelClass(a.health.level)">
           {{ a.health.score == null ? '—' : a.health.score }}
         </p>
-        <p class="mt-0.5 text-[11px]" :class="levelClass(a.health.level)">
+        <p class="mt-0.5 text-[12px]" :class="levelClass(a.health.level)">
           {{ a.health.reason || levelLabel(a.health.level) }} · 已有 {{ a.metricCount }} 期
         </p>
 
@@ -145,18 +145,18 @@ onMounted(() => load())
           <div
             v-for="al in topAlerts(a)"
             :key="al.code"
-            class="rounded-lg px-2 py-1.5 text-[11px] leading-snug"
+            class="rounded-lg px-2 py-1.5 text-[12px] leading-snug"
             :class="alertClass(al.level)"
           >
             <p class="font-medium">{{ al.title }}</p>
             <p class="opacity-80">{{ al.reason }}</p>
           </div>
-          <p v-if="a.alerts.length > 2" class="text-[11px] text-muted">
+          <p v-if="a.alerts.length > 2" class="text-[12px] text-muted">
             还有 {{ a.alerts.length - 2 }} 条，见详情
           </p>
         </div>
 
-        <div v-if="a.latest" class="mt-3 border-t border-line pt-2 text-[11px] text-muted">
+        <div v-if="a.latest" class="mt-3 border-t border-line pt-2 text-[12px] text-muted">
           <p>
             {{ a.latest.primary_metric || '主指标' }} {{ a.latest.value }}
             <!-- 不足 2 期时后端不返回 parts，这里不能硬取，否则整页渲染崩掉 -->
@@ -170,11 +170,11 @@ onMounted(() => load())
           </p>
           <p>粉丝 {{ a.latest.fans_total }} · 本期发文 {{ a.latest.posts }}</p>
         </div>
-        <p v-else class="mt-3 border-t border-line pt-2 text-[11px] text-muted">尚未录入指标</p>
+        <p v-else class="mt-3 border-t border-line pt-2 text-[12px] text-muted">尚未录入指标</p>
 
         <router-link
           :to="`/accounts/${a.id}`"
-          class="mt-3 block rounded-lg border border-line py-1.5 text-center text-[12px] hover:border-brand hover:text-brand"
+          class="mt-3 block rounded-lg border border-line py-1.5 text-center text-[12px] hover:border-brand hover:text-brand-ink"
         >
           详情 / 录入 / 诊断
         </router-link>

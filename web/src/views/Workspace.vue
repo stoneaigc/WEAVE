@@ -285,6 +285,7 @@ onMounted(async () => {
         <p class="mb-2 text-[13px] font-medium">选题</p>
         <input
           v-model="topicKeyword"
+          aria-label="搜索选题"
           placeholder="搜索选题，回车"
           class="mb-2 w-full rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand"
           @keyup.enter="loadTopics(1)"
@@ -296,13 +297,13 @@ onMounted(async () => {
               class="w-full rounded-lg border px-2.5 py-2 text-left text-[12px]"
               :class="
                 currentTopic?.id === t.id
-                  ? 'border-brand bg-brand/5 text-brand'
+                  ? 'border-brand bg-brand/5 text-brand-ink'
                   : 'border-line hover:border-brand'
               "
               @click="pickTopic(t)"
             >
               <span class="block truncate font-medium">{{ t.title }}</span>
-              <span class="text-[11px] text-muted">{{ t.status }}</span>
+              <span class="text-[12px] text-muted">{{ t.status }}</span>
             </button>
           </li>
         </ul>
@@ -351,12 +352,12 @@ onMounted(async () => {
 
         <!-- AI 调优（FR-04） -->
         <div class="mb-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
-          <span class="text-[11px] text-muted">AI 调优</span>
+          <span class="text-[12px] text-muted">AI 调优</span>
           <button
             v-for="op in REFINE_OPS"
             :key="op.key"
-            class="rounded-lg border border-line px-2.5 py-1 text-[11px] disabled:opacity-50"
-            :class="reangleOpen && op.key === 'reangle' ? 'border-brand text-brand' : 'hover:border-brand hover:text-brand'"
+            class="rounded-lg border border-line px-2.5 py-1 text-[12px] disabled:opacity-50"
+            :class="reangleOpen && op.key === 'reangle' ? 'border-brand text-brand-ink' : 'hover:border-brand hover:text-brand-ink'"
             :disabled="!aiReady || !!refining || !body.trim()"
             :title="op.hint"
             @click="op.key === 'reangle' ? (reangleOpen = !reangleOpen) : refine(op.key)"
@@ -365,12 +366,12 @@ onMounted(async () => {
           </button>
           <button
             v-if="lastBody"
-            class="rounded-lg border border-line px-2.5 py-1 text-[11px] hover:border-warn hover:text-warn"
+            class="rounded-lg border border-line px-2.5 py-1 text-[12px] hover:border-warn hover:text-warn"
             @click="undoRefine"
           >
             撤销调优
           </button>
-          <span class="ml-auto text-[11px] text-muted">改的是编辑器里的当前正文</span>
+          <span class="ml-auto text-[12px] text-muted">改的是编辑器里的当前正文</span>
         </div>
         <div v-if="reangleOpen" class="mb-3 flex gap-2">
           <input
@@ -380,7 +381,7 @@ onMounted(async () => {
             @keyup.enter="refine('reangle', reangleText)"
           />
           <button
-            class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+            class="rounded-lg bg-brand-ink px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
             :disabled="!!refining"
             @click="refine('reangle', reangleText)"
           >
@@ -390,18 +391,20 @@ onMounted(async () => {
 
         <p v-if="!aiReady" class="mb-3 text-[12px] text-warn">
           未配置 AI 模型，
-          <router-link to="/settings" class="text-brand underline">去设置</router-link>
+          <router-link to="/settings" class="text-brand-ink underline">去设置</router-link>
           后可用 AI 成稿；手动写 + 适配现在就能用。
         </p>
 
         <input
           v-model="title"
+          aria-label="文章标题"
           placeholder="文章标题"
           class="mb-2 w-full rounded-lg border border-line px-3 py-2 text-[13px] font-medium outline-none focus:border-brand"
         />
         <textarea
           v-model="body"
           rows="18"
+          aria-label="正文内容"
           placeholder="正文。点「AI 成稿」自动生成，也可以直接粘贴或手写。"
           class="w-full rounded-lg border border-line p-3 text-[13px] leading-relaxed outline-none focus:border-brand"
         ></textarea>
@@ -417,42 +420,42 @@ onMounted(async () => {
             >
               <div class="mb-1 flex items-center justify-between">
                 <p class="text-[12px] font-medium">{{ p.label }}</p>
-                <span v-if="versionOf(p.key)" class="text-[11px] text-muted">
+                <span v-if="versionOf(p.key)" class="text-[12px] text-muted">
                   {{ versionOf(p.key).body.length }} 字
                 </span>
               </div>
-              <p class="mb-2 text-[11px] text-muted">{{ p.note }}</p>
+              <p class="mb-2 text-[12px] text-muted">{{ p.note }}</p>
               <div class="flex gap-1">
                 <button
-                  class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                  class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
                   @click="adaptOne(p)"
                 >
                   {{ versionOf(p.key) ? '重新适配' : '适配' }}
                 </button>
                 <button
                   v-if="versionOf(p.key)"
-                  class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                  class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
                   @click="copyText(versionOf(p.key).body, p.label)"
                 >
                   复制
                 </button>
                 <button
                   v-if="versionOf(p.key) && editingPlatform !== p.key"
-                  class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                  class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
                   @click="startEdit(p)"
                 >
                   编辑
                 </button>
                 <button
                   v-if="editingPlatform === p.key"
-                  class="rounded border border-brand bg-brand px-2 py-1 text-[11px] text-white"
+                  class="rounded border border-brand bg-brand-ink px-2 py-1 text-[12px] text-white"
                   @click="saveEdit(p)"
                 >
                   保存
                 </button>
                 <button
                   v-if="editingPlatform === p.key"
-                  class="rounded border border-line px-2 py-1 text-[11px]"
+                  class="rounded border border-line px-2 py-1 text-[12px]"
                   @click="editingPlatform = ''"
                 >
                   取消
@@ -462,11 +465,11 @@ onMounted(async () => {
                 v-if="editingPlatform === p.key"
                 v-model="editText"
                 rows="10"
-                class="mt-2 w-full rounded-lg border border-brand p-2 text-[11px] leading-relaxed outline-none"
+                class="mt-2 w-full rounded-lg border border-brand p-2 text-[12px] leading-relaxed outline-none"
               ></textarea>
               <pre
                 v-else-if="versionOf(p.key)"
-                class="mt-2 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-bg p-2 text-[11px] text-muted"
+                class="mt-2 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-bg p-2 text-[12px] text-muted"
                 >{{ versionOf(p.key).body }}</pre
               >
             </div>

@@ -249,12 +249,13 @@ onMounted(load)
       <!-- 步骤 1 -->
       <div class="mb-5">
         <p class="mb-2 text-[13px] font-medium">
-          <span class="mr-1 rounded bg-brand/10 px-1.5 py-0.5 text-[11px] text-brand">1</span>
+          <span class="mr-1 rounded bg-brand/10 px-1.5 py-0.5 text-[12px] text-brand-ink">1</span>
           接口地址与密钥
         </p>
         <div class="mb-3">
-          <label class="mb-1 block text-[12px] text-muted">服务商</label>
+          <label for="cfg-preset" class="mb-1 block text-[12px] text-muted">服务商</label>
           <select
+            id="cfg-preset"
             v-model="selectedPreset"
             class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
             @change="onPresetChange"
@@ -264,12 +265,13 @@ onMounted(load)
             <option :value="CUSTOM">自定义（自己填地址）</option>
           </select>
         </div>
-        <p v-if="presetNote" class="mb-2 text-[11px] text-brand">{{ presetNote }}</p>
+        <p v-if="presetNote" class="mb-2 text-[12px] text-brand-ink">{{ presetNote }}</p>
 
         <div class="flex flex-col gap-3">
           <div>
-            <label class="mb-1 block text-[12px] text-muted">Base URL</label>
+            <label for="cfg-base-url" class="mb-1 block text-[12px] text-muted">Base URL</label>
             <input
+              id="cfg-base-url"
               v-model="form.base_url"
               placeholder="https://xxx/v1"
               class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
@@ -277,9 +279,10 @@ onMounted(load)
             />
           </div>
           <div>
-            <label class="mb-1 block text-[12px] text-muted">API Key</label>
+            <label for="cfg-api-key" class="mb-1 block text-[12px] text-muted">API Key</label>
             <div class="flex gap-2">
               <input
+                id="cfg-api-key"
                 v-model="form.api_key"
                 type="password"
                 :placeholder="mask ? `已保存（${mask}），留空则不修改` : 'sk-...'"
@@ -293,14 +296,14 @@ onMounted(load)
                 清除
               </button>
             </div>
-            <p class="mt-1 text-[11px] text-muted">
+            <p class="mt-1 text-[12px] text-muted">
               {{ localMode ? '本地 Ollama 无需 Key，留空即可' : '仅存本机 data/ai-config.json，不入库、不回发明文' }}
             </p>
           </div>
         </div>
 
         <button
-          class="mt-3 rounded-lg bg-brand px-4 py-2 text-[13px] text-white disabled:opacity-50"
+          class="mt-3 rounded-lg bg-brand-ink px-4 py-2 text-[13px] text-white disabled:opacity-50"
           :disabled="saving || pulling"
           @click="saveAndPull"
         >
@@ -311,7 +314,7 @@ onMounted(load)
       <!-- 步骤 2 & 3 -->
       <div class="mb-5 rounded-lg border border-line p-4">
         <p class="mb-3 text-[13px] font-medium">
-          <span class="mr-1 rounded bg-brand/10 px-1.5 py-0.5 text-[11px] text-brand">2</span>
+          <span class="mr-1 rounded bg-brand/10 px-1.5 py-0.5 text-[12px] text-brand-ink">2</span>
           从清单里选模型
         </p>
 
@@ -322,8 +325,9 @@ onMounted(load)
         <template v-else>
           <div class="flex flex-col gap-3">
             <div>
-              <label class="mb-1 block text-[12px] text-muted">成稿模型（成稿 / 选题建议）</label>
+              <label for="cfg-model-draft" class="mb-1 block text-[12px] text-muted">成稿模型（成稿 / 选题建议）</label>
               <select
+                id="cfg-model-draft"
                 v-model="form.model_draft"
                 class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
                 @change="resetTests"
@@ -333,20 +337,21 @@ onMounted(load)
                 </option>
                 <option v-for="m in modelOptions" :key="m" :value="m">{{ m }}</option>
               </select>
-              <p v-if="modelNotes[form.model_draft]" class="mt-1 text-[11px] text-warn">
+              <p v-if="modelNotes[form.model_draft]" class="mt-1 text-[12px] text-warn">
                 {{ modelNotes[form.model_draft] }}
               </p>
               <p
                 v-else-if="!modelInfo(form.model_draft).usable"
-                class="mt-1 text-[11px] text-danger"
+                class="mt-1 text-[12px] text-danger"
               >
                 该模型走 {{ modelInfo(form.model_draft).label }}，本项目暂不支持
               </p>
             </div>
 
             <div>
-              <label class="mb-1 block text-[12px] text-muted">诊断模型（留空则复用成稿模型）</label>
+              <label for="cfg-model-diagnose" class="mb-1 block text-[12px] text-muted">诊断模型（留空则复用成稿模型）</label>
               <select
+                id="cfg-model-diagnose"
                 v-model="form.model_diagnose"
                 class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
                 @change="resetTests"
@@ -354,14 +359,14 @@ onMounted(load)
                 <option value="">（复用成稿模型）</option>
                 <option v-for="m in modelOptions" :key="m" :value="m">{{ m }}</option>
               </select>
-              <p v-if="modelNotes[form.model_diagnose]" class="mt-1 text-[11px] text-warn">
+              <p v-if="modelNotes[form.model_diagnose]" class="mt-1 text-[12px] text-warn">
                 {{ modelNotes[form.model_diagnose] }}
               </p>
             </div>
           </div>
 
           <button
-            class="mt-3 rounded-lg border border-line px-4 py-2 text-[13px] hover:border-brand hover:text-brand disabled:opacity-50"
+            class="mt-3 rounded-lg border border-line px-4 py-2 text-[13px] hover:border-brand hover:text-brand-ink disabled:opacity-50"
             :disabled="testing || !modelsToTest.length"
             @click="testSelected"
           >
@@ -388,19 +393,19 @@ onMounted(load)
       <!-- 步骤 4 -->
       <div class="flex items-center gap-3">
         <button
-          class="rounded-lg bg-brand px-4 py-2 text-[13px] text-white disabled:opacity-50"
+          class="rounded-lg bg-brand-ink px-4 py-2 text-[13px] text-white disabled:opacity-50"
           :disabled="saving || !allTestedOk"
           @click="confirm"
         >
           {{ saving ? '保存中' : '确认使用' }}
         </button>
         <span
-          class="rounded-md px-2 py-1 text-[11px]"
+          class="rounded-md px-2 py-1 text-[12px]"
           :class="configured ? 'bg-ok/10 text-ok' : 'bg-warn/10 text-warn'"
         >
           {{ configured ? '已配置' : '未配置 · AI 功能暂不可用' }}
         </span>
-        <span v-if="!allTestedOk" class="text-[11px] text-muted">需先测试通过才能确认</span>
+        <span v-if="!allTestedOk" class="text-[12px] text-muted">需先测试通过才能确认</span>
       </div>
 
       <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">

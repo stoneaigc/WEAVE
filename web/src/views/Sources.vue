@@ -209,11 +209,11 @@ onMounted(load)
         上次采集：
         <b>{{ lastRun.okCount }}/{{ lastRun.total }}</b> 源成功 · {{ lastRun.itemCount }} 条 · 耗时
         {{ lastRun.costMs }}ms
-        <span class="ml-1 text-[11px] text-muted">{{ lastRun.finishedAt }}</span>
+        <span class="ml-1 text-[12px] text-muted">{{ lastRun.finishedAt }}</span>
       </p>
       <p v-else class="text-[13px] text-muted">还没有采集过</p>
       <button
-        class="ml-auto rounded-lg border border-line px-3 py-1.5 text-[12px] hover:border-brand hover:text-brand"
+        class="ml-auto rounded-lg border border-line px-3 py-1.5 text-[12px] hover:border-brand hover:text-brand-ink"
         @click="openCreate"
       >
         + 新增数据源
@@ -240,21 +240,21 @@ onMounted(load)
 
       <div class="mt-3 flex flex-wrap items-center gap-2">
         <button
-          class="rounded-lg border border-line px-3 py-1.5 text-[12px] hover:border-brand hover:text-brand disabled:opacity-50"
+          class="rounded-lg border border-line px-3 py-1.5 text-[12px] hover:border-brand hover:text-brand-ink disabled:opacity-50"
           :disabled="testing || !form.endpoint"
           @click="testOne"
         >
           {{ testing ? '试采中…' : '试采一次' }}
         </button>
         <button
-          class="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+          class="rounded-lg bg-brand-ink px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
           :disabled="submitting"
           @click="submit"
         >
           {{ submitting ? '保存中' : '保存' }}
         </button>
         <button class="rounded-lg border border-line px-3 py-1.5 text-[12px]" @click="closeForm">取消</button>
-        <span class="text-[11px] text-muted">只支持返回 JSON 的接口；路径用点号，如 data.list[0].items</span>
+        <span class="text-[12px] text-muted">只支持返回 JSON 的接口；路径用点号，如 data.list[0].items</span>
       </div>
 
       <div v-if="testResult" class="mt-3 rounded-lg border border-line bg-canvas p-3">
@@ -262,7 +262,7 @@ onMounted(load)
           {{ testResult.ok ? testResult.message : `试采失败：${testResult.message}` }}
         </p>
         <ul v-if="testResult.preview" class="mt-2 flex flex-col gap-0.5">
-          <li v-for="(p, i) in testResult.preview" :key="i" class="truncate text-[11px] text-muted">
+          <li v-for="(p, i) in testResult.preview" :key="i" class="truncate text-[12px] text-muted">
             {{ i + 1 }}. {{ p.title }}
             <span v-if="p.heat_raw">· {{ p.heat_raw }}</span>
             <span v-else-if="p.rank">· 第 {{ p.rank }} 位</span>
@@ -288,20 +288,20 @@ onMounted(load)
               <p class="font-medium">
                 {{ s.name }}
                 <span
-                  class="ml-1 rounded px-1 py-0.5 text-[10px]"
-                  :class="s.builtin ? 'bg-canvas text-muted' : 'bg-brand/10 text-brand'"
+                  class="ml-1 rounded px-1 py-0.5 text-[12px]"
+                  :class="s.builtin ? 'bg-canvas text-muted' : 'bg-brand/10 text-brand-ink'"
                 >
                   {{ s.builtin ? '内置' : '自定义' }}
                 </span>
               </p>
-              <p class="text-[11px] text-muted">{{ s.platform }} · {{ s.key }}</p>
+              <p class="text-[12px] text-muted">{{ s.platform }} · {{ s.key }}</p>
             </td>
             <td class="px-4 py-2.5">
-              <span class="rounded px-1.5 py-0.5 text-[11px]" :class="statusOf(s).cls">
+              <span class="rounded px-1.5 py-0.5 text-[12px]" :class="statusOf(s).cls">
                 {{ statusOf(s).text }}
               </span>
-              <span v-if="!s.enabled" class="ml-1 text-[11px] text-muted">已停用</span>
-              <span v-if="s.circuit_until" class="ml-1 text-[11px] text-warn">
+              <span v-if="!s.enabled" class="ml-1 text-[12px] text-muted">已停用</span>
+              <span v-if="s.circuit_until" class="ml-1 text-[12px] text-warn">
                 至 {{ s.circuit_until.slice(11) }}
               </span>
             </td>
@@ -309,21 +309,21 @@ onMounted(load)
             <td class="px-4 py-2.5 text-[12px] text-muted">{{ s.last_fetched_at || '—' }}</td>
             <td class="px-4 py-2.5 text-right whitespace-nowrap">
               <button
-                class="rounded-lg border border-line px-2.5 py-1 text-[12px] hover:border-brand hover:text-brand disabled:opacity-50"
+                class="rounded-lg border border-line px-2.5 py-1 text-[12px] hover:border-brand hover:text-brand-ink disabled:opacity-50"
                 :disabled="busyKey === s.key"
                 @click="runOne(s.key)"
               >
                 {{ busyKey === s.key ? '采集中' : '采集' }}
               </button>
               <button
-                class="ml-2 rounded-lg border border-line px-2.5 py-1 text-[12px] hover:border-brand hover:text-brand"
+                class="ml-2 rounded-lg border border-line px-2.5 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
                 @click="toggle(s)"
               >
                 {{ s.enabled ? '停用' : '启用' }}
               </button>
               <template v-if="!s.builtin">
                 <button
-                  class="ml-2 rounded-lg border border-line px-2.5 py-1 text-[12px] hover:border-brand hover:text-brand"
+                  class="ml-2 rounded-lg border border-line px-2.5 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
                   @click="openEdit(s)"
                 >
                   编辑

@@ -182,6 +182,7 @@ onMounted(async () => {
     <div class="mb-4 flex items-center gap-2">
       <input
         v-model="keyword"
+        aria-label="按标题搜索成稿"
         placeholder="搜索成稿，回车"
         class="w-56 rounded-lg border border-line px-3 py-1.5 text-[13px] outline-none focus:border-brand"
         @keyup.enter="load(1)"
@@ -201,7 +202,7 @@ onMounted(async () => {
           <div class="flex items-start gap-3">
             <div class="min-w-0 flex-1">
               <p class="text-[13px] font-medium">{{ it.title }}</p>
-              <p class="mt-0.5 text-[11px] text-muted">
+              <p class="mt-0.5 text-[12px] text-muted">
                 {{ it.word_count || 0 }} 字
                 <span v-if="it.ai_generated"> · AI 生成（{{ it.model }}，{{ (it.cost_ms / 1000).toFixed(1) }}s）</span>
                 <span v-else> · 手工</span>
@@ -209,7 +210,7 @@ onMounted(async () => {
               </p>
             </div>
             <span
-              class="shrink-0 rounded px-1.5 py-0.5 text-[11px]"
+              class="shrink-0 rounded px-1.5 py-0.5 text-[12px]"
               :class="{
                 'bg-line text-muted': it.status === 'draft',
                 'bg-warn/15 text-warn': it.status === 'ready',
@@ -220,26 +221,26 @@ onMounted(async () => {
             </span>
             <div class="flex shrink-0 gap-1">
               <button
-                class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
                 @click="toggle(it.id)"
               >
                 {{ expanded === it.id ? '收起' : '分发' }}
               </button>
               <button
                 v-if="it.status !== 'published'"
-                class="rounded border border-line px-2 py-1 text-[11px] hover:border-ok hover:text-ok"
+                class="rounded border border-line px-2 py-1 text-[12px] hover:border-ok hover:text-ok"
                 @click="markPublished(it)"
               >
                 标已发
               </button>
               <button
-                class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
                 @click="exportBundle(it)"
               >
                 导出 .md
               </button>
               <button
-                class="rounded border border-line px-2 py-1 text-[11px] hover:text-danger"
+                class="rounded border border-line px-2 py-1 text-[12px] hover:text-danger"
                 @click="remove(it)"
               >
                 删
@@ -259,25 +260,25 @@ onMounted(async () => {
             >
               <div class="mb-1 flex items-start justify-between gap-2">
                 <p class="text-[12px] font-medium">{{ p.label }}</p>
-                <span class="text-[11px] text-muted">{{ p.note }}</span>
+                <span class="text-[12px] text-muted">{{ p.note }}</span>
               </div>
-              <p class="mb-1.5 text-[11px] text-muted">
+              <p class="mb-1.5 text-[12px] text-muted">
                 自动发布：{{ p.publish?.status === 'supported' ? '已接入' : '未开通（先复制手动发）' }}
               </p>
               <template v-if="detail[it.id].versions.find((v) => v.platform === p.key)">
                 <pre
-                  class="max-h-28 overflow-auto whitespace-pre-wrap text-[11px] leading-relaxed text-ink"
+                  class="max-h-28 overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed text-ink"
                   >{{ detail[it.id].versions.find((v) => v.platform === p.key).body }}</pre
                 >
                 <div class="mt-2 flex gap-1">
                   <button
-                    class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                    class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
                     @click="copyText(it, p.key)"
                   >
                     复制{{ p.label }}文案
                   </button>
                   <button
-                    class="rounded border border-line px-2 py-1 text-[11px] hover:border-ok hover:text-ok"
+                    class="rounded border border-line px-2 py-1 text-[12px] hover:border-ok hover:text-ok"
                     @click="exportVersion(it, p.key)"
                   >
                     下载 .md
@@ -285,7 +286,7 @@ onMounted(async () => {
                   <!-- 自动发布通道尚未开放：口子先留着，接入后这里直接可用 -->
                   <button
                     v-if="p.publish?.status === 'supported'"
-                    class="rounded border border-ok px-2 py-1 text-[11px] text-ok"
+                    class="rounded border border-ok px-2 py-1 text-[12px] text-ok"
                     @click="publish(it, p.key)"
                   >
                     一键发布
@@ -294,7 +295,7 @@ onMounted(async () => {
               </template>
               <button
                 v-else
-                class="rounded border border-line px-2 py-1 text-[11px] hover:border-brand hover:text-brand"
+                class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
                 @click="ensureAdapt(it.id, p.key)"
               >
                 生成适配
