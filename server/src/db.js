@@ -2,6 +2,7 @@ import Database from 'better-sqlite3'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs'
+import { rescoreRow } from './heat.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 export const DATA_DIR = path.resolve(__dirname, '../../data')
@@ -233,7 +234,7 @@ function migrate() {
 }
 
 /** SQLite 自带的 schema 版本号 —— 单调递增，用来给「一次性数据迁移」打水位 */
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
 
 /**
  * 一次性迁移。
@@ -254,6 +255,35 @@ function migrateOnce() {
     rebuildHotspotsUniqueKey()
     db.pragma('user_version = 2')
   }
+  if (current < 3) {
+    rescaleHeatNorm()
+    db.pragma('user_version = 3')
+  }
+}
+
+/**
+ * v3 · 热度归一从「源内百分位」改成「按指标族标定」，存量分数需要重算。
+ *
+ * 只改 heat_norm，绝不碰 heat_raw —— raw 是原始事实，
+ * 只要它还在，任何时候都能重新算出分数来。
+ * 未登记指标族的源（用户自定义源）跳过，保持旧值。
+ */
+function rescaleHeatNorm() {
+  const rows = db.prepare('SELECT id, source_key, heat_raw, rank_no FROM hotspots').all()
+  if (!rows.length) return
+  const upd = db.prepare('UPDATE hotspots SET heat_norm = ? WHERE id = ?')
+  const tx = db.transaction(() => {
+    let n = 0
+    for (const r of rows) {
+      const score = rescoreRow(r.source_key, r.heat_raw, r.rank_no)
+      if (score == null) continue
+      upd.run(score, r.id)
+      n++
+    }
+    return n
+  })
+  const n = tx()
+  console.log(`[db] v3 按指标族重算热度：${n}/${rows.length} 行`)
 }
 
 /**

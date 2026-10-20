@@ -3,11 +3,13 @@ import db from './db.js'
 import { nowSql, parseSqlTime, hoursAgoSql } from './time.js'
 import { SOURCES, httpGet } from './sources/registry.js'
 import { loadCustomSources } from './sources/custom.js'
+import { normalizeHeat, SOURCE_FAMILY } from './heat.js'
 
 /**
- * 采集编排：串行跑各源 → 源内百分位归一 → 落库 → 写热度日志（供飙升榜）
+ * 采集编排：串行跑各源 → 按指标族打分 → 落库 → 写热度日志（供飙升榜）
  * 硬约束（来自定档结论）：
  *   1. 跨源量纲不可比，必须双存 heat_raw + heat_norm，看板按 norm 排
+ *      （heat_raw 是原始事实，任何时候都能凭它重算 heat_norm，见 heat.js）
  *   2. 单源连续 3 次失败 → 熔断 30 分钟，不再浪费请求
  */
 
@@ -34,21 +36,6 @@ function seedSources() {
   tx(SOURCES)
 }
 
-/**
- * 源内百分位归一到 0–100。
- * 为什么不用 min-max 线性映射：头条 2053 万和 500 万之间只差 4 倍，
- * 但线性映射会把 500 万压到接近 0，等于把一半内容判死刑。百分位只关心「排第几」。
- */
-function normalize(items) {
-  const n = items.length
-  if (n === 0) return items
-  if (n === 1) return [{ ...items[0], heat_norm: 100 }]
-  const sorted = [...items].sort((a, b) => a.heat_raw - b.heat_raw)
-  const rankOf = new Map()
-  sorted.forEach((it, i) => rankOf.set(it, (i / (n - 1)) * 100))
-  return items.map((it) => ({ ...it, heat_norm: Number((rankOf.get(it) ?? 0).toFixed(2)) }))
-}
-
 function persist(sourceKey, platform, items) {
   const fetchedAt = nowSql()
   // 去重键必须是 (source_key, title_hash) 而不是 (platform, title_hash)：
@@ -64,6 +51,11 @@ function persist(sourceKey, platform, items) {
        heat_raw = ?, heat_norm = ?, peak_heat = ?, rank_no = ?, meta_json = ?, fetched_at = ? WHERE id = ?`
   )
   const log = db.prepare('INSERT INTO hotspot_heat_log (hotspot_id, fetched_at, heat) VALUES (?, ?, ?)')
+  // 本轮没刷新到的行 = 已经下榜；名次清空，分数跟着归零
+  const clearStaleRank = db.prepare(
+    `UPDATE hotspots SET rank_no = NULL, heat_norm = 0
+     WHERE source_key = ? AND rank_no IS NOT NULL AND fetched_at < ?`
+  )
 
   let inserted = 0
   let updated = 0
@@ -109,6 +101,12 @@ function persist(sourceKey, platform, items) {
         inserted++
       }
     }
+    // 榜位会随每轮榜单重排。本轮没再出现的条目，它的名次已经失效，
+    // 必须清掉——否则一个早就下榜的条目会一直挂着「第 1 位」，
+    // 而 rank 族是拿名次算分的，等于用过期名次持续骗分。
+    if (SOURCE_FAMILY[sourceKey] === 'rank') {
+      clearStaleRank.run(sourceKey, fetchedAt)
+    }
   })
   tx()
   return { inserted, updated }
@@ -144,8 +142,9 @@ export async function runSource(key) {
     const res = await httpGet(src.url)
     if (!res.ok) throw new Error(`HTTP ${res.status || 0} ${res.error || ''}`.trim())
     const raw = src.parse(res) || []
-    const items = normalize(
-      raw.filter((x) => x && x.title).map((x) => ({ ...x, heat_raw: Number(x.heat_raw) || 0 }))
+    const items = normalizeHeat(
+      raw.filter((x) => x && x.title).map((x) => ({ ...x, heat_raw: Number(x.heat_raw) || 0 })),
+      key
     )
     if (!items.length) throw new Error('解析到 0 条，接口结构可能已变更')
     const { inserted, updated } = persist(key, src.platform, items)
