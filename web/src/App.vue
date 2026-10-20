@@ -45,9 +45,10 @@ onMounted(async () => {
 <template>
   <div class="flex h-full flex-col">
     <header class="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-white px-5">
-      <div class="flex items-center gap-2">
-        <span class="block h-5 w-5 rounded bg-brand"></span>
-        <span class="text-[15px] font-medium">三石内容中台</span>
+      <div class="flex items-baseline gap-2">
+        <span class="block h-5 w-5 shrink-0 self-center rounded bg-brand"></span>
+        <span class="text-[15px] font-medium">织流</span>
+        <span class="text-[10px] font-medium uppercase tracking-[0.2em] text-muted">Weave</span>
       </div>
       <div class="ml-auto flex items-center gap-3 text-[12px] text-muted">
         <span v-if="health">数据库 {{ health.dbFile }} · {{ health.tables.length }} 张表</span>
