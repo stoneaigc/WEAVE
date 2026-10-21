@@ -24,7 +24,10 @@ const groups = [
   },
   {
     name: '系统',
-    items: [{ to: '/settings', label: 'AI 模型设置' }]
+    items: [
+      { to: '/schedules', label: '定时任务' },
+      { to: '/settings', label: 'AI 模型设置' }
+    ]
   }
 ]
 

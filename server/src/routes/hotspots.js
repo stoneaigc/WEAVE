@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import db from '../db.js'
-import { hoursAgoSql } from '../time.js'
+import { hoursAgoSql, nowSql } from '../time.js'
 import { runAll, runSource, getLastRun, listSources, pruneHotspots, collectDaily, getDaily } from '../collector.js'
 import { SOURCES, httpGet } from '../sources/registry.js'
 import { normalizeConfig, validateConfig, parseWith } from '../sources/custom.js'
@@ -301,6 +301,27 @@ router.get('/list', (req, res) => {
     )
     .all(...baseParams)
 
+  /*
+   * 全局概览数与上面的 stats 分开返回：stats 跟着筛选条件走（选了某个平台就只算那个平台），
+   * 而「今日新增 / 待写选题 / 本周已发」是跨表的全局数，不该被热点筛选带偏。
+   * 混在一起的话，用户筛了抖音之后会以为自己本周一篇没发。
+   */
+  const startOfToday = new Date()
+  startOfToday.setHours(0, 0, 0, 0)
+  // 周一为一周起点：PRD 的「周产出 ≥3 篇」就是按自然周算的
+  const startOfWeek = new Date(startOfToday)
+  startOfWeek.setDate(startOfWeek.getDate() - ((startOfWeek.getDay() + 6) % 7))
+  const overview = db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM hotspots WHERE first_seen_at >= ?) AS today_new,
+              (SELECT COUNT(*) FROM hotspots WHERE fetched_at >= ?)    AS today_refreshed,
+              (SELECT COUNT(*) FROM topics  WHERE status = 'pending')  AS topics_pending,
+              (SELECT COUNT(*) FROM topics  WHERE status IN ('selected','drafting')) AS topics_open,
+              (SELECT COUNT(*) FROM drafts  WHERE status IN ('draft','ready')) AS drafts_open,
+              (SELECT COUNT(*) FROM drafts  WHERE status = 'published' AND updated_at >= ?) AS week_published`
+    )
+    .get(nowSql(startOfToday), nowSql(startOfToday), nowSql(startOfWeek))
+
   // meta 里是各源特有的附加字段（AIHOT 的来源名、原始信号数等）。
   // 转成对象下发，下游不必自己 parse JSON 字符串
   const itemsOut = items.map(({ meta_json, ...it }) => ({
@@ -316,6 +337,7 @@ router.get('/list', (req, res) => {
       pagination,
       stats,
       byPlatform,
+      overview,
       window: { hours: windowHours, all: windowHours === 0 }
     }
   })

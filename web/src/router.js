@@ -9,6 +9,7 @@ const routes = [
   { path: '/sources', component: () => import('./views/Sources.vue'), meta: { title: '数据源' } },
   { path: '/accounts', component: () => import('./views/Accounts.vue'), meta: { title: '账号总览' } },
   { path: '/accounts/:id', component: () => import('./views/AccountDetail.vue'), meta: { title: '单账号详情' } },
+  { path: '/schedules', component: () => import('./views/Schedules.vue'), meta: { title: '定时任务' } },
   { path: '/settings', component: () => import('./views/Settings.vue'), meta: { title: 'AI 模型设置' } }
 ]
 

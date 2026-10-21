@@ -56,7 +56,10 @@ router.post('/:id/publish/:platform', async (req, res) => {
   if (!version) return res.status(400).json({ ok: false, error: '该平台还没适配，先生成适配版' })
 
   try {
-    const r = await publish({ platform, draft, version })
+    // image_paths 由调用方给（本地图片绝对路径）。公众号正文/贴图里的图必须是
+    // 上传后拿到的永久 media_id，不能是外链，所以这里只收本地文件。
+    const imagePaths = Array.isArray(req.body?.image_paths) ? req.body.image_paths : []
+    const r = await publish({ platform, draft, version, images: imagePaths })
     db.prepare("UPDATE drafts SET status = 'published', updated_at = datetime('now','localtime') WHERE id = ?").run(id)
     res.json({ ok: true, data: r || {}, message: '已发布' })
   } catch (e) {

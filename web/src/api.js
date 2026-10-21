@@ -16,9 +16,15 @@ const AI_PATHS = [
   /\/drafts\/generate$/,
   /\/drafts\/refine$/,
   /\/accounts\/\d+\/diagnose$/,
+  // 单篇对比分析会调模型做解读，也要长阈值
+  /\/accounts\/\d+\/posts\/analyze$/,
   /\/topics\/ai-suggest$/,
   /\/materials\/search$/,
-  /\/settings\/ai\/test$/
+  /\/settings\/ai\/test$/,
+  // 换 access_token 要走微信接口，慢的时候十几秒
+  /\/settings\/publish\/test$/,
+  // 立即执行一次会真跑一轮采集，几十秒很正常
+  /\/schedules\/\d+\/run$/
 ]
 
 function timeoutFor(path) {
@@ -68,6 +74,9 @@ export const api = {
   saveAiSettings: (payload) => post('/settings/ai', payload),
   testAiSettings: (payload) => post('/settings/ai/test', payload),
   getAiModels: (force = false) => request(`/settings/ai/models${force ? '?force=1' : ''}`),
+  getPublishSettings: () => request('/settings/publish'),
+  savePublishSettings: (payload) => post('/settings/publish', payload),
+  testPublishSettings: (payload) => post('/settings/publish/test', payload),
 
   getSources: () => request('/hotspots/sources'),
   // window 透传给后端：'all' / '0' 不限，数字为最近 N 小时；不传则用后端缺省口径
@@ -119,8 +128,35 @@ export const api = {
   deleteAccount: (id) => del(`/accounts/${id}`),
   saveMetrics: (id, payload) => post(`/accounts/${id}/metrics`, payload),
   deleteMetric: (id, metricId) => del(`/accounts/${id}/metrics/${metricId}`),
+  getPosts: (id) => request(`/accounts/${id}/posts`),
+  createPost: (id, payload) => post(`/accounts/${id}/posts`, payload),
+  updatePost: (id, postId, payload) => put(`/accounts/${id}/posts/${postId}`, payload),
+  deletePost: (id, postId) => del(`/accounts/${id}/posts/${postId}`),
+  analyzePosts: (id, ai = true) => post(`/accounts/${id}/posts/analyze`, { ai }),
   setAccountFlag: (id, flag, note = '') => patch(`/accounts/${id}/flag`, { flag, flag_note: note }),
   diagnose: (id) => post(`/accounts/${id}/diagnose`),
   diagItemToTopic: (itemId) => post(`/accounts/diagnosis-items/${itemId}/to-topic`),
-  toggleDiagAdopt: (itemId, adopted) => patch(`/accounts/diagnosis-items/${itemId}/adopt`, { adopted })
+  toggleDiagAdopt: (itemId, adopted) => patch(`/accounts/diagnosis-items/${itemId}/adopt`, { adopted }),
+
+  getScheduleTypes: () => request('/schedules/types'),
+  getSchedules: () => request('/schedules'),
+  createSchedule: (payload) => post('/schedules', payload),
+  updateSchedule: (id, payload) => put(`/schedules/${id}`, payload),
+  deleteSchedule: (id) => del(`/schedules/${id}`),
+  toggleSchedule: (id) => post(`/schedules/${id}/toggle`),
+  runSchedule: (id) => post(`/schedules/${id}/run`),
+  getScheduleRuns: (id, limit = 20) => request(`/schedules/${id}/runs?limit=${limit}`),
+
+  getDaily: (date = '') => request(`/hotspots/daily${date ? `?date=${encodeURIComponent(date)}` : ''}`),
+  collectDaily: () => post('/hotspots/daily/collect'),
+
+  getBackup: () => request('/system/backup'),
+  runBackup: (force = false) => post('/system/backup', { force }),
+
+  getNotifies: () => request('/notifies'),
+  createNotify: (payload) => post('/notifies', payload),
+  updateNotify: (id, payload) => put(`/notifies/${id}`, payload),
+  deleteNotify: (id) => del(`/notifies/${id}`),
+  toggleNotify: (id) => post(`/notifies/${id}/toggle`),
+  testNotify: (id) => post(`/notifies/${id}/test`)
 }

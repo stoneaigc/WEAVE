@@ -155,6 +155,8 @@ CREATE TABLE IF NOT EXISTS posts (
   published_at  TEXT,
   primary_value REAL,
   interactions  REAL,
+  content_type  TEXT,
+  word_count    INTEGER,
   created_at    TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
@@ -177,6 +179,61 @@ CREATE TABLE IF NOT EXISTS diagnosis_items (
   to_topic_id INTEGER,
   created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
+
+/**
+ * 通知通道 —— 定时任务跑完之后把结果送到哪儿。
+ * 只做「出方向 webhook」这一种形态：企业微信/飞书/钉钉的群机器人都是
+ * 一个 URL + 可选加签，通用 webhook 则是把同样的 JSON 发给你自己的服务
+ * （想接 Octop / n8n / 自建中转，选 generic 即可）。
+ * 不实现 SMTP：配邮件要管发件箱、端口、授权码，单机自用不值当。
+ */
+CREATE TABLE IF NOT EXISTS notify_channels (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  type       TEXT NOT NULL DEFAULT 'wecom',
+  webhook    TEXT NOT NULL,
+  secret     TEXT,
+  enabled    INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+/**
+ * 定时任务 —— 每一条都是「什么类型 + 什么节奏 + 送到哪个通道」。
+ * next_run_at 落库而不是只放内存：服务重启后还能接上，
+ * 不会出现「昨晚该跑的今天一开机全补一遍」。
+ */
+CREATE TABLE IF NOT EXISTS schedules (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT NOT NULL,
+  type         TEXT NOT NULL,
+  config_json  TEXT,
+  kind         TEXT NOT NULL DEFAULT 'daily',
+  time_of_day  TEXT,
+  weekdays     TEXT,
+  interval_min INTEGER,
+  channel_id   INTEGER,
+  enabled      INTEGER NOT NULL DEFAULT 1,
+  last_run_at  TEXT,
+  next_run_at  TEXT,
+  last_status  TEXT,
+  last_message TEXT,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS schedule_runs (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  schedule_id  INTEGER NOT NULL,
+  started_at   TEXT NOT NULL,
+  finished_at  TEXT,
+  status       TEXT NOT NULL,
+  duration_ms  INTEGER,
+  message      TEXT,
+  notified     INTEGER NOT NULL DEFAULT 0,
+  FOREIGN KEY(schedule_id) REFERENCES schedules(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_schedule_runs_task ON schedule_runs(schedule_id, id DESC);
 `)
 
 /**
@@ -229,6 +286,17 @@ function migrate() {
   // 诊断：整体结论此前只在接口里返回、不落库，刷新页面就没了
   const diagCols = colsOf('diagnoses')
   if (!diagCols.includes('summary')) db.exec('ALTER TABLE diagnoses ADD COLUMN summary TEXT')
+
+  /**
+   * 单篇表现（FR-12.2）：只靠标题和数字做不出「哪类内容有效」的结论，
+   * 补两个最能支撑对比的字段——
+   *   content_type：栏目/类型（工具实测 / 观点 / 教程…），自由文本，可留空
+   *   word_count  ：正文字数，用来回答「长文还是短文效果好」
+   * 两个都允许为空：录的时候拿不到就别录，凑字段只会让用户放弃录入。
+   */
+  const postCols = colsOf('posts')
+  if (!postCols.includes('content_type')) db.exec('ALTER TABLE posts ADD COLUMN content_type TEXT')
+  if (!postCols.includes('word_count')) db.exec('ALTER TABLE posts ADD COLUMN word_count INTEGER')
 
   migrateOnce()
 }

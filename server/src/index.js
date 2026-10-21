@@ -10,7 +10,11 @@ import topicsRoutes from './routes/topics.js'
 import draftsRoutes from './routes/drafts.js'
 import accountsRoutes from './routes/accounts.js'
 import materialsRoutes from './routes/materials.js'
+import schedulesRoutes, { notifies } from './routes/schedules.js'
+import systemRoutes from './routes/system.js'
 import { runAll } from './collector.js'
+import { startScheduler, hasManagedType } from './scheduler.js'
+import { ensureDailyBackup } from './backup.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.PORT || 8787)
@@ -82,6 +86,9 @@ app.use('/api/topics', topicsRoutes)
 app.use('/api/drafts', draftsRoutes)
 app.use('/api/accounts', accountsRoutes)
 app.use('/api/materials', materialsRoutes)
+app.use('/api/schedules', schedulesRoutes)
+app.use('/api/notifies', notifies)
+app.use('/api/system', systemRoutes)
 /**
  * 采集触发走 POST /api/hotspots/collect。
  * 这里原先留了个 GET /api/collect/run，语义上是写操作却允许 GET ——
@@ -121,11 +128,18 @@ async function needsCollect() {
 async function scheduleNext() {
   const wait = BASE_INTERVAL - JITTER + Math.random() * JITTER * 2
   setTimeout(async () => {
-    try {
-      const r = await runAll()
-      console.log(`[collect] ${r.okCount}/${r.total} 源成功，${r.itemCount} 条，耗时 ${r.costMs}ms`)
-    } catch (e) {
-      console.error('[collect] 失败：', e.message)
+    // 用户一旦自己建了「采集全部热点」的定时任务，就把内置的 60 分钟循环让出去，
+    // 否则同一件事两套节奏在跑 —— 一边按整点抖动、一边按用户设的时间，
+    // 表现出来就是热点表莫名其妙多出一轮数据、日报新鲜度判断也跟着乱。
+    if (hasManagedType('collect')) {
+      console.log('[collect] 已存在自定义的采集定时任务，本轮内置循环跳过')
+    } else {
+      try {
+        const r = await runAll()
+        console.log(`[collect] ${r.okCount}/${r.total} 源成功，${r.itemCount} 条，耗时 ${r.costMs}ms`)
+      } catch (e) {
+        console.error('[collect] 失败：', e.message)
+      }
     }
     scheduleNext()
   }, wait)
@@ -134,6 +148,8 @@ async function scheduleNext() {
 app.listen(PORT, HOST, async () => {
   console.log(`[content-hub] server listening on http://${HOST}:${PORT}`)
   console.log(`[content-hub] sqlite  -> ${db.name}`)
+  // 备份放在最前面：后面万一采集或迁移出错，至少已经有一份今天的副本
+  ensureDailyBackup()
   if (await needsCollect()) {
     const r = await runAll()
     console.log(`[collect] 启动补采：${r.okCount}/${r.total} 源成功，${r.itemCount} 条，耗时 ${r.costMs}ms`)
@@ -141,4 +157,5 @@ app.listen(PORT, HOST, async () => {
     console.log('[collect] 数据仍新鲜，跳过启动补采')
   }
   scheduleNext()
+  startScheduler()
 })

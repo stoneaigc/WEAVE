@@ -31,6 +31,11 @@ const winExplicit = ref(false)
 const windowInfo = ref(null)
 
 const stats = ref({ total: 0, platforms: 0, sources: 0, last_fetched_at: '' })
+// 全局概览数（跨表，不跟随热点筛选）——和 stats 分开，否则筛了平台会以为自己本周没发文
+const overview = ref({ today_new: 0, topics_pending: 0, topics_open: 0, drafts_open: 0, week_published: 0 })
+const daily = ref(null)
+const dailyOpen = ref(false)
+const dailyLoading = ref(false)
 const byPlatform = ref([])
 const items = ref([])
 const rising = ref([])
@@ -98,12 +103,30 @@ async function load(page = paging.value.page, perPage = paging.value.perPage) {
     paging.value = data.pagination
     stats.value = data.stats
     byPlatform.value = data.byPlatform
+    overview.value = data.overview || overview.value
     windowInfo.value = data.window || null
   } catch (e) {
     if (seq !== loadSeq) return
     notify(`加载失败：${e.message}`, 'error')
   } finally {
     if (seq === loadSeq) loading.value = false
+  }
+}
+
+/**
+ * AI 日报单独拉，不并进 load()。
+ * 它跟热点列表的筛选条件无关，且一天才变一次 ——
+ * 跟着翻页一起重拉，等于每翻一页就多打一次接口。
+ */
+async function loadDaily() {
+  dailyLoading.value = true
+  try {
+    // 后端包了一层 { report }，没有日报时 report 是 null
+    daily.value = (await api.getDaily()).data?.report || null
+  } catch {
+    daily.value = null // 没有日报不是错误，静默不显示这块即可
+  } finally {
+    dailyLoading.value = false
   }
 }
 
@@ -196,7 +219,7 @@ function rankLabel(it) {
 }
 
 onMounted(async () => {
-  await Promise.all([load(), loadRising()])
+  await Promise.all([load(), loadRising(), loadDaily()])
 })
 </script>
 
@@ -234,6 +257,60 @@ onMounted(async () => {
         >
           {{ collecting ? '采集中' : '立即采集' }}
         </button>
+      </div>
+    </div>
+
+    <!-- 第二排：跨表的进度数。PRD 的「周产出 / 发布转化」取的就是这几个 -->
+    <div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div class="rounded-xl border border-line bg-canvas p-4">
+        <p class="text-[12px] text-muted">今日新增热点</p>
+        <p class="mt-1 text-[22px] font-semibold">{{ overview.today_new }}</p>
+        <p class="mt-0.5 text-[12px] text-muted">今日首次进榜</p>
+      </div>
+      <div class="rounded-xl border border-line bg-canvas p-4">
+        <p class="text-[12px] text-muted">在做选题</p>
+        <p class="mt-1 text-[22px] font-semibold">{{ overview.topics_open }}</p>
+        <p class="mt-0.5 text-[12px] text-muted">待定 {{ overview.topics_pending }} 条</p>
+      </div>
+      <div class="rounded-xl border border-line bg-canvas p-4">
+        <p class="text-[12px] text-muted">待发成稿</p>
+        <p class="mt-1 text-[22px] font-semibold">{{ overview.drafts_open }}</p>
+        <p class="mt-0.5 text-[12px] text-muted">草稿 + 已就绪</p>
+      </div>
+      <div class="rounded-xl border border-line bg-canvas p-4">
+        <p class="text-[12px] text-muted">本周已发布</p>
+        <p class="mt-1 text-[22px] font-semibold">{{ overview.week_published }}</p>
+        <p class="mt-0.5 text-[12px] text-muted">周一至今</p>
+      </div>
+    </div>
+
+    <!-- AI 日报：采集了却没入口看，等于白跑 -->
+    <div v-if="daily" class="mb-4 rounded-xl border border-line bg-white p-4">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <p class="text-[12px] text-muted">AI 日报 · {{ daily.date }}</p>
+          <p class="mt-0.5 text-[14px] font-medium">{{ daily.lead_title || '暂无头条' }}</p>
+          <p v-if="daily.lead_paragraph" class="mt-1 text-[13px] leading-relaxed text-muted">
+            {{ daily.lead_paragraph }}
+          </p>
+        </div>
+        <button class="shrink-0 text-[12px] text-brand-ink hover:underline" @click="dailyOpen = !dailyOpen">
+          {{ dailyOpen ? '收起' : `展开 ${daily.sections.length} 个分类` }}
+        </button>
+      </div>
+
+      <div v-if="dailyOpen" class="mt-3 border-t border-line pt-3">
+        <div v-for="s in daily.sections" :key="s.label" class="mb-3 last:mb-0">
+          <p class="text-[12px] font-medium text-muted">{{ s.label }}</p>
+          <ul class="mt-1 flex flex-col gap-1">
+            <li v-for="it in s.items" :key="it.title" class="text-[13px] leading-snug">
+              <a v-if="it.url" :href="safeUrl(it.url)" target="_blank" rel="noopener" class="hover:text-brand-ink">
+                {{ it.title }}
+              </a>
+              <span v-else>{{ it.title }}</span>
+            </li>
+          </ul>
+        </div>
       </div>
     </div>
 
