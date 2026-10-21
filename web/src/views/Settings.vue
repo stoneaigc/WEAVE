@@ -5,8 +5,101 @@ import { useToast } from '../utils/toast.js'
 import PageShell from '../components/PageShell.vue'
 
 const { toast, notify } = useToast()
+
+/** 两个页签共用一页：AI 模型与发布通道都是「填凭据」，分开成两个路由反而割裂 */
+const tab = ref('ai')
+const TABS = [
+  { key: 'ai', label: 'AI 模型' },
+  { key: 'publish', label: '发布通道' }
+]
+
 const form = ref({ base_url: '', api_key: '', model_draft: '', model_diagnose: '' })
 const presets = ref([])
+
+// ---- 发布通道（公众号） ----
+const pub = ref({
+  wechat_app_id: '',
+  wechat_app_secret: '',
+  wechat_thumb_media_id: '',
+  wechat_article_type: 'news'
+})
+const pubMask = ref('')
+const pubConfigured = ref(false)
+const pubSources = ref({})
+const pubChannel = ref(null)
+const pubSaving = ref(false)
+const pubTesting = ref(false)
+const pubTest = ref(null)
+
+/** 某项来源为 env 时给一句提示：否则用户改了页面却发现还在用环境变量 */
+const fromEnv = (k) => pubSources.value?.[k] === 'env'
+
+async function loadPublish() {
+  try {
+    const { data } = await api.getPublishSettings()
+    pub.value = {
+      wechat_app_id: data.wechat_app_id || '',
+      wechat_app_secret: '',
+      wechat_thumb_media_id: data.wechat_thumb_media_id || '',
+      wechat_article_type: data.wechat_article_type || 'news'
+    }
+    pubMask.value = data.wechat_app_secret_masked || ''
+    pubConfigured.value = data.configured
+    pubSources.value = data.sources || {}
+    pubChannel.value = data.channels || null
+  } catch (e) {
+    notify(`加载发布配置失败：${e.message}`, 'error')
+  }
+}
+
+async function savePublish() {
+  pubSaving.value = true
+  pubTest.value = null
+  try {
+    const { data, message } = await api.savePublishSettings(pub.value)
+    pubMask.value = data.wechat_app_secret_masked || ''
+    pubConfigured.value = data.configured
+    pubSources.value = data.sources || {}
+    pubChannel.value = data.channels || null
+    pub.value.wechat_app_secret = ''
+    notify(message || '已保存')
+  } catch (e) {
+    notify(`保存失败：${e.message}`, 'error')
+  } finally {
+    pubSaving.value = false
+  }
+}
+
+/** 先落盘再测：否则测的是旧凭据，改成对的也报失败 */
+async function testPublish() {
+  pubTesting.value = true
+  pubTest.value = null
+  try {
+    const { data } = await api.testPublishSettings(pub.value)
+    pubTest.value = data
+    pub.value.wechat_app_secret = ''
+    pubMask.value = (await api.getPublishSettings()).data.wechat_app_secret_masked || pubMask.value
+    notify(data.success ? '连接成功' : `连接失败：${data.error}`, data.success ? 'ok' : 'error')
+  } catch (e) {
+    pubTest.value = { success: false, error: e.message }
+    notify(`测试失败：${e.message}`, 'error')
+  } finally {
+    pubTesting.value = false
+  }
+}
+
+async function clearPublishSecret() {
+  try {
+    const { data } = await api.savePublishSettings({ clear_secret: true })
+    pubMask.value = ''
+    pubConfigured.value = data.configured
+    pub.value.wechat_app_secret = ''
+    pubTest.value = null
+    notify('已清除 AppSecret')
+  } catch (e) {
+    notify(`清除失败：${e.message}`, 'error')
+  }
+}
 
 /**
  * 下拉里「自定义」的哨兵值。它不是真实服务商，只用来表示
@@ -236,16 +329,39 @@ async function clearKey() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadPublish()
+})
 </script>
 
 <template>
   <PageShell
-    title="AI 模型设置"
-    desc="四步走：填地址 → 拉清单 → 选模型 → 测试通过再确认。配置写在页面上，不写死在代码里。"
-    step="FR-15"
+    :title="tab === 'ai' ? 'AI 模型设置' : '发布通道设置'"
+    :desc="
+      tab === 'ai'
+        ? '四步走：填地址 → 拉清单 → 选模型 → 测试通过再确认。配置写在页面上，不写死在代码里。'
+        : '填公众号凭据，保存即生效，不用重启。凭据只存本机文件，不入库、也不随备份带走。'
+    "
+    step="FR-15 / FR-06b"
   >
-    <div class="max-w-2xl rounded-xl border border-line bg-white p-5">
+    <div class="mb-4 flex gap-2">
+      <button
+        v-for="t in TABS"
+        :key="t.key"
+        class="rounded-lg px-3 py-1.5 text-[13px] transition"
+        :class="
+          tab === t.key
+            ? 'bg-brand-ink text-white'
+            : 'border border-line text-muted hover:border-brand hover:text-brand-ink'
+        "
+        @click="tab = t.key"
+      >
+        {{ t.label }}
+      </button>
+    </div>
+
+    <div v-if="tab === 'ai'" class="max-w-2xl rounded-xl border border-line bg-white p-5">
       <!-- 步骤 1 -->
       <div class="mb-5">
         <p class="mb-2 text-[13px] font-medium">
@@ -407,6 +523,115 @@ onMounted(load)
         </span>
         <span v-if="!allTestedOk" class="text-[12px] text-muted">需先测试通过才能确认</span>
       </div>
+
+      <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
+        {{ toast.text }}
+      </p>
+    </div>
+
+    <!-- 发布通道：公众号 -->
+    <div v-else class="max-w-2xl rounded-xl border border-line bg-white p-5">
+      <div class="mb-4 flex items-center justify-between">
+        <p class="text-[13px] font-medium">微信公众号</p>
+        <span
+          class="rounded-md px-2 py-1 text-[12px]"
+          :class="pubConfigured ? 'bg-ok/10 text-ok' : 'bg-warn/10 text-warn'"
+        >
+          {{ pubConfigured ? '已配置 · 发布通道开启' : '未配置 · 发布通道关闭' }}
+        </span>
+      </div>
+
+      <div class="flex flex-col gap-3">
+        <div>
+          <label for="pub-appid" class="mb-1 block text-[12px] text-muted">AppID</label>
+          <input
+            id="pub-appid"
+            v-model="pub.wechat_app_id"
+            placeholder="wx..."
+            class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+          />
+          <p v-if="fromEnv('appId')" class="mt-1 text-[12px] text-warn">
+            当前来自环境变量 WECHAT_APPID；在上方填写后以页面为准
+          </p>
+        </div>
+
+        <div>
+          <label for="pub-secret" class="mb-1 block text-[12px] text-muted">AppSecret</label>
+          <div class="flex gap-2">
+            <input
+              id="pub-secret"
+              v-model="pub.wechat_app_secret"
+              type="password"
+              :placeholder="pubMask ? `已保存（${pubMask}），留空则不修改` : '公众号后台的 AppSecret'"
+              class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+            />
+            <button
+              v-if="pubMask"
+              class="shrink-0 rounded-lg border border-line px-3 text-[12px] text-muted hover:border-danger hover:text-danger"
+              @click="clearPublishSecret"
+            >
+              清除
+            </button>
+          </div>
+          <p class="mt-1 text-[12px] text-muted">
+            仅存本机 data/publish-config.json，不入库、不回发明文、不随备份带走
+          </p>
+          <p v-if="fromEnv('appSecret')" class="mt-1 text-[12px] text-warn">
+            当前来自环境变量 WECHAT_APPSECRET；在上方填写后以页面为准
+          </p>
+        </div>
+
+        <div>
+          <label for="pub-type" class="mb-1 block text-[12px] text-muted">消息类型</label>
+          <select
+            id="pub-type"
+            v-model="pub.wechat_article_type"
+            class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+          >
+            <option value="news">图文消息（正文 HTML）</option>
+            <option value="newspic">图片消息（贴图，无正文位）</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="pub-thumb" class="mb-1 block text-[12px] text-muted">
+            封面素材 media_id（选填）
+          </label>
+          <input
+            id="pub-thumb"
+            v-model="pub.wechat_thumb_media_id"
+            placeholder="不填则用发布时的第一张图当封面"
+            class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+          />
+        </div>
+      </div>
+
+      <div class="mt-4 flex items-center gap-3">
+        <button
+          class="rounded-lg bg-brand-ink px-4 py-2 text-[13px] text-white disabled:opacity-50"
+          :disabled="pubSaving"
+          @click="savePublish"
+        >
+          {{ pubSaving ? '保存中' : '保存' }}
+        </button>
+        <button
+          class="rounded-lg border border-line px-4 py-2 text-[13px] hover:border-brand hover:text-brand-ink disabled:opacity-50"
+          :disabled="pubTesting || !pubConfigured"
+          @click="testPublish"
+        >
+          {{ pubTesting ? '测试中…' : '测试连接' }}
+        </button>
+        <span v-if="!pubConfigured" class="text-[12px] text-muted">填完 AppID 与 AppSecret 才能测</span>
+      </div>
+
+      <!-- 资质说明：不是代码问题，说清楚免得用户以为填了就能发 -->
+      <div v-if="pubChannel && pubChannel.status === 'blocked'" class="mt-4 rounded-lg border border-warn/40 bg-warn/5 p-3">
+        <p class="text-[12px] text-warn">{{ pubChannel.blocker }}</p>
+        <ul v-if="pubChannel.todo?.length" class="mt-2 flex flex-col gap-1">
+          <li v-for="(t, i) in pubChannel.todo" :key="i" class="text-[12px] text-muted">· {{ t }}</li>
+        </ul>
+      </div>
+      <p v-else-if="pubChannel" class="mt-4 text-[12px] text-muted">{{ pubChannel.note }}</p>
 
       <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
         {{ toast.text }}
