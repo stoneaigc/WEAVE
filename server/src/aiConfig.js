@@ -294,5 +294,12 @@ export async function chatComplete({
   }
   const json = await res.json()
   const content = json?.choices?.[0]?.message?.content ?? ''
-  return { content, model: json?.model || model, costMs }
+  /**
+   * 思考型模型（o 系 / GLM-Z / 部分网关模型）会把过程写进 reasoning_content，
+   * 一旦思考把 max_tokens 吃满，content 就是空串 —— 上游其实算出了答案，只是没落到正文。
+   * 这里把两者都带回去，让调用方决定要不要退回 reasoning 里找 JSON；
+   * 正文类功能（成稿）必须只用 content，绝不能把思考过程当文章发出去。
+   */
+  const reasoning = json?.choices?.[0]?.message?.reasoning_content ?? ''
+  return { content, reasoning, model: json?.model || model, costMs }
 }

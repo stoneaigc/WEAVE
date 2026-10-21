@@ -8,6 +8,7 @@
     "dev:server": "npm --prefix server run dev",
     "dev:web": "npm --prefix web run dev",
     "build": "npm --prefix web run build",
+    "check:analysis": "node tools/check-analysis.mjs",
     "walkthrough": "node tools/walkthrough/walk.mjs"
   },
   "devDependencies": {
