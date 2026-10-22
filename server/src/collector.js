@@ -25,7 +25,16 @@ function titleHash(t) {
 /** 源特有字段序列化。没有就存 NULL——不要为了「看起来有数据」塞个空对象进去 */
 const metaOf = (it) => (it?.meta && Object.keys(it.meta).length ? JSON.stringify(it.meta) : null)
 
-function seedSources() {
+/**
+ * 把内置源写进 sources 表。
+ *
+ * 幂等 upsert，每次采集前和读取源列表前都跑一遍。这么做是因为 sources 表
+ * 是「代码定义 + 用户自定义」的混合物：内置源由 registry 说了算，代码升级
+ * 加了一个源，老库就该自动多一行；而用户自建的源（builtin=0）不在这里管。
+ *
+ * 导出给 dataSync 复用：新机器刚灌完快照时还没起服务，需要用它把 7 个内置源补上。
+ */
+export function seedSources() {
   const upsert = db.prepare(
     `INSERT INTO sources (key, name, platform, type, endpoint, enabled, builtin)
      VALUES (@key, @name, @platform, 'http', @url, 1, 1)
