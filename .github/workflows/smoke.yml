@@ -1,0 +1,48 @@
+name: smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22, 24]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      # setup 会装前后端依赖、装根的 playwright-core、并构建前端产物
+      - name: 安装依赖并构建
+        run: npm run setup
+
+      # 17 条边界断言（负数混入 / 基数极小 / 全同值 / 输出无 NaN 等），不需要起服务
+      - name: 对比分析边界断言
+        run: npm run check:analysis
+
+      - name: 启动服务并探活
+        run: |
+          npm start &
+          PID=$!
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8787/api/health || true)
+            if [ "$code" = "200" ]; then
+              echo "服务已就绪（等待 ${i}s）"
+              kill $PID
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "60s 内 /api/health 未返回 200"
+          kill $PID
+          exit 1
