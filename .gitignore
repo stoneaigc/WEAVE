@@ -4,12 +4,19 @@ node_modules/
 # 构建产物（server 启动时托管 web/dist）
 dist/
 
-# 本地数据：SQLite 库 + AI 密钥配置，绝不入库
+# 本地数据：SQLite 库 + AI 密钥配置，一律不入库。
+# 理由不是「仓库私有就不怕」，而是这两类东西都不适合交给 Git 管：
+#   · SQLite 是二进制，Git 只能整份替换，两台机器各写一半时 merge 必丢数据；
+#   · ai-config.json 里是付费网关密钥，一旦进历史就永久留痕。
+# 真要跨机器同步，用 npm run data:export（人工资产 → snapshot/*.json，这部分入库）。
 data/
 *.db
 *.db-shm
 *.db-wal
 *.sqlite
+
+# 注意：上面的 *.db 规则只挡二进制库文件。snapshot/ 里放的是数据快照（.json，
+# 文本），不在任何忽略规则内，本来就是要跟着代码走的 —— 见 README「两台机器之间搬数据」。
 
 # 环境变量
 .env
