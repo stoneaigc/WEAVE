@@ -89,12 +89,9 @@ async function removeChannel(c) {
 }
 
 /* -------------------------------- 定时任务 -------------------------------- */
-const editing = ref(null)
-const form = ref(blankTask())
-const runningId = ref(null)
-const runs = ref({}) // scheduleId -> runs[]
-const openRuns = ref(null)
-
+// DEFAULT_CONFIG 必须排在最前面：下面 form 的初始值会**同步调用** blankTask()，
+// 而 blankTask 要读这个对象。写反了会撞上 const 的暂时性死区（TDZ），
+// 表现为整个页面白屏 + 控制台 Cannot access 'X' before initialization。
 const DEFAULT_CONFIG = {
   collect: {},
   daily_digest: { topN: 10, windowHours: 24, onlyAi: true },
@@ -103,6 +100,12 @@ const DEFAULT_CONFIG = {
   backup: { force: false },
   remind: { text: '' }
 }
+
+const editing = ref(null)
+const form = ref(blankTask())
+const runningId = ref(null)
+const runs = ref({}) // scheduleId -> runs[]
+const openRuns = ref(null)
 
 function blankTask() {
   return {
