@@ -56,6 +56,19 @@ const windowLabel = computed(() => {
 
 const platformList = computed(() => byPlatform.value.map((p) => p.platform))
 
+/*
+ * 「覆盖平台 / 源」原来打成 6 / 7，那个斜杠天然会被读成「七个里缺一个」，
+ * 但左边是平台数、右边是源数，是两个维度（AIHOT 两个源同属一个平台）。
+ * 所以改成带单位的写法，并只在真有源没出数时才把名单报出来。
+ */
+const missingSources = computed(() => stats.value.missing_sources || [])
+const missingLabel = computed(() => missingSources.value.map((s) => s.name || s.key).join('、'))
+const missingTip = computed(() =>
+  missingSources.value.length
+    ? `${missingSources.value.length} 个源在${windowLabel.value || '当前窗口'}内没采到数据，可去「数据源」页看采集状态`
+    : ''
+)
+
 /**
  * 排序项跟着筛选状态走。
  *
@@ -239,7 +252,21 @@ onMounted(async () => {
       </div>
       <div class="rounded-xl border border-line bg-white p-4">
         <p class="text-[12px] text-muted">覆盖平台 / 源</p>
-        <p class="mt-1 text-[22px] font-semibold">{{ stats.platforms }} / {{ stats.sources }}</p>
+        <!-- 带单位而不是裸分数：6 / 7 会被读成「七个里缺一个」，其实是两个维度 -->
+        <p class="mt-1 text-[22px] font-semibold">
+          {{ stats.platforms }}<span class="ml-0.5 text-[12px] font-normal text-muted">平台</span>
+          <span class="mx-1 text-[15px] font-normal text-line">·</span>
+          {{ stats.sources }}<span class="ml-0.5 text-[12px] font-normal text-muted">源</span>
+        </p>
+        <!-- 只在真有源没出数时才提示；全出数时不说话，免得让人对着数字猜 -->
+        <p
+          v-if="missingSources.length"
+          class="mt-0.5 truncate text-[12px] text-warn"
+          :title="missingTip"
+        >
+          {{ missingSources.length }} 个源未出数：{{ missingLabel }}
+        </p>
+        <p v-else-if="stats.sources" class="mt-0.5 text-[12px] text-muted">全部源已出数</p>
       </div>
       <div class="rounded-xl border border-line bg-white p-4">
         <p class="text-[12px] text-muted">上次采集</p>

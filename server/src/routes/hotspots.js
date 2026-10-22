@@ -295,6 +295,32 @@ router.get('/list', (req, res) => {
     )
     .get(...baseParams)
 
+  /*
+   * 「覆盖平台 / 源」是两个维度，不是分数：6 / 7 里左边是平台数、右边是源数
+   * （AIHOT 的两个源同属一个平台，所以平台数天然比源数少）。
+   * 用户真正需要知道的是「哪个启用的源在这段窗口里一条都没出」——所以把名单算出来，
+   * 前端只在名单非空时才提示；全出数时不显示，免得让人对着一个分数猜。
+   *
+   * 口径必须和上面的 stats 一致：stats 用的是 baseWhere，刻意不跟随平台/关键词筛选，
+   * 所以这里也只按窗口判断，不能顺手加上 platform——否则筛了抖音之后，
+   * 卡片上的源数还是 7、下面的「未出数」却凭空消失，两个数自相矛盾。
+   *
+   * 分母取自 sources 表的启用源，而不是写死 7——自定义源加进来后分母本来就会变。
+   */
+  const sub = baseWhere.map((c) => c.replace(/\bfetched_at\b/g, 'h.fetched_at')).join(' AND ')
+  stats.missing_sources = db
+    .prepare(
+      `SELECT s.key, s.name
+         FROM sources s
+        WHERE s.enabled = 1
+          AND NOT EXISTS (
+            SELECT 1 FROM hotspots h
+             WHERE h.source_key = s.key${sub ? ` AND ${sub}` : ''}
+          )
+        ORDER BY s.id`
+    )
+    .all(...baseParams)
+
   const byPlatform = db
     .prepare(
       `SELECT platform, COUNT(*) AS cnt FROM hotspots ${statsWhere} GROUP BY platform ORDER BY cnt DESC`
