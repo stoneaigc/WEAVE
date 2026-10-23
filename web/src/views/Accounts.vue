@@ -182,8 +182,5 @@ onMounted(() => load())
     </div>
 
     <Pagination :pagination="paging" :sizes="[4, 8, 20]" @change="(p) => load(p.page, p.perPage)" />
-    <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
-      {{ toast.text }}
-    </p>
   </PageShell>
 </template>

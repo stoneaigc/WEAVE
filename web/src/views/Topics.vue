@@ -542,8 +542,5 @@ onMounted(() => load())
     </div>
     </template>
 
-    <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
-      {{ toast.text }}
-    </p>
   </PageShell>
 </template>

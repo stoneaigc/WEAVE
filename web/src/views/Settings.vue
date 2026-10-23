@@ -609,9 +609,6 @@ onMounted(() => {
         <span v-if="!allTestedOk" class="text-[12px] text-muted">需先测试通过才能确认</span>
       </div>
 
-      <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
-        {{ toast.text }}
-      </p>
     </div>
 
     <!-- 发布通道：公众号 -->
@@ -718,9 +715,6 @@ onMounted(() => {
       </div>
       <p v-else-if="pubChannel" class="mt-4 text-[12px] text-muted">{{ pubChannel.note }}</p>
 
-      <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
-        {{ toast.text }}
-      </p>
     </div>
 
     <!-- 知识库归档 -->
@@ -857,9 +851,6 @@ onMounted(() => {
         </p>
       </div>
 
-      <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
-        {{ toast.text }}
-      </p>
     </div>
   </PageShell>
 </template>

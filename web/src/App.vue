@@ -2,6 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from './api.js'
+import ToastHost from './components/ToastHost.vue'
 
 const route = useRoute()
 const health = ref(null)
@@ -91,5 +92,8 @@ onMounted(async () => {
         <router-view />
       </main>
     </div>
+
+    <!-- 全局操作提示：长页面里内容流末尾的提示会落在视口外，所以固定浮在视口上 -->
+    <ToastHost />
   </div>
 </template>
