@@ -156,6 +156,14 @@ export const api = {
   getDaily: (date = '') => request(`/hotspots/daily${date ? `?date=${encodeURIComponent(date)}` : ''}`),
   collectDaily: () => post('/hotspots/daily/collect'),
 
+  // 飞书知识库归档（单向：织流 → 飞书）
+  getLarkSettings: () => request('/lark/config'),
+  saveLarkSettings: (payload) => post('/lark/config', payload),
+  testLarkSettings: (payload) => post('/lark/test', payload),
+  archiveDraft: (id) => post('/lark/archive', { draft_id: id }),
+  archiveDraftForce: (id) => post('/lark/archive', { draft_id: id, force: true }),
+  archiveVersion: (id, platform) => post(`/lark/archive/${id}/version/${platform}`),
+
   // 回收站
   getTrash: (params = {}) => request(`/trash${qs(params)}`),
   restoreTrash: (id) => post('/trash/restore', { id }),

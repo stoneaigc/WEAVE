@@ -103,7 +103,7 @@ router.get('/', (req, res) => {
 
   const { items, pagination } = paginate(db, {
     select: `d.id, d.topic_id, d.title, d.status, d.ai_generated, d.model, d.word_count,
-             d.cost_ms, d.created_at, d.updated_at,
+             d.cost_ms, d.created_at, d.updated_at, d.archive_url,
              (SELECT COUNT(*) FROM draft_versions v WHERE v.draft_id = d.id) AS version_count`,
     from: 'drafts d',
     where,

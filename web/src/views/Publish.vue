@@ -119,6 +119,37 @@ async function removeLog(row) {
   }
 }
 
+/* ---------------- 归档到飞书知识库 ---------------- */
+const larkReady = ref(false)
+const archiving = ref(false)
+
+async function loadLark() {
+  try {
+    const { data } = await api.getLarkSettings()
+    larkReady.value = Boolean(data.configured && data.targetReady)
+  } catch {
+    larkReady.value = false
+  }
+}
+
+async function archiveToLark(it) {
+  if (it.archive_url) {
+    if (!confirm('这篇已经归档过了，再归一次会在飞书里新建一篇（旧的还在）。继续？')) return
+  }
+  archiving.value = true
+  try {
+    const r = it.archive_url
+      ? await api.archiveDraftForce(it.id)
+      : await api.archiveDraft(it.id)
+    it.archive_url = r.data?.url || it.archive_url
+    notify(r.message || '已归档到飞书')
+  } catch (e) {
+    notify(e.message, 'error')
+  } finally {
+    archiving.value = false
+  }
+}
+
 const wayLabel = (w) => ({ auto: '通道直发', manual: '手动补记' }[w] || w)
 const pubStatusLabel = (s) => ({ success: '已发布', submitted: '已提交待审', failed: '失败' }[s] || s)
 
@@ -261,7 +292,7 @@ onMounted(async () => {
   } catch {
     /* 平台清单是静态的，取不到也不影响 */
   }
-  await Promise.all([load(), loadLedger(), loadStats()])
+  await Promise.all([load(), loadLedger(), loadStats(), loadLark()])
 })
 </script>
 
@@ -330,6 +361,24 @@ onMounted(async () => {
                 @click="exportBundle(it)"
               >
                 导出 .md
+              </button>
+              <!-- 归档只在配好飞书之后出现：没配就别摆一个点了必失败的按钮 -->
+              <a
+                v-if="it.archive_url && larkReady"
+                :href="it.archive_url"
+                target="_blank"
+                rel="noopener"
+                class="rounded border border-ok px-2 py-1 text-[12px] text-ok"
+              >
+                已归档
+              </a>
+              <button
+                v-else-if="larkReady"
+                class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink disabled:opacity-50"
+                :disabled="archiving"
+                @click="archiveToLark(it)"
+              >
+                {{ archiving ? '归档中…' : '归档' }}
               </button>
               <button
                 class="rounded border border-line px-2 py-1 text-[12px] hover:text-danger"

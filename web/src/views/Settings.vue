@@ -10,8 +10,24 @@ const { toast, notify } = useToast()
 const tab = ref('ai')
 const TABS = [
   { key: 'ai', label: 'AI 模型' },
-  { key: 'publish', label: '发布通道' }
+  { key: 'publish', label: '发布通道' },
+  { key: 'lark', label: '知识库归档' }
 ]
+
+const TAB_META = {
+  ai: {
+    title: 'AI 模型设置',
+    desc: '四步走：填地址 → 拉清单 → 选模型 → 测试通过再确认。配置写在页面上，不写死在代码里。'
+  },
+  publish: {
+    title: '发布通道设置',
+    desc: '填公众号凭据，保存即生效，不用重启。凭据只存本机文件，不入库、也不随备份带走。'
+  },
+  lark: {
+    title: '知识库归档设置',
+    desc: '填飞书自建应用凭据与归档落点。归档是手动触发的单向写入，不做定时自动——它会把成稿正文送到飞书云端。'
+  }
+}
 
 const form = ref({ base_url: '', api_key: '', model_draft: '', model_diagnose: '' })
 const presets = ref([])
@@ -85,6 +101,78 @@ async function testPublish() {
     notify(`测试失败：${e.message}`, 'error')
   } finally {
     pubTesting.value = false
+  }
+}
+
+/* ---------------- 知识库归档（飞书） ---------------- */
+const lark = ref({
+  app_id: '',
+  app_secret: '',
+  target: 'wiki',
+  space_id: '',
+  parent_node_token: '',
+  folder_token: ''
+})
+const larkMask = ref('')
+const larkConfigured = ref(false)
+const larkTargetReady = ref(false)
+const larkSaving = ref(false)
+const larkTesting = ref(false)
+const larkTest = ref(null)
+
+async function loadLark() {
+  try {
+    const { data } = await api.getLarkSettings()
+    lark.value = {
+      app_id: data.app_id || '',
+      app_secret: '',
+      target: data.target || 'wiki',
+      space_id: data.space_id || '',
+      parent_node_token: data.parent_node_token || '',
+      folder_token: data.folder_token || ''
+    }
+    larkMask.value = data.app_secret_masked || ''
+    larkConfigured.value = data.configured
+    larkTargetReady.value = data.targetReady
+  } catch (e) {
+    notify(`加载归档配置失败：${e.message}`, 'error')
+  }
+}
+
+async function saveLark() {
+  larkSaving.value = true
+  larkTest.value = null
+  try {
+    const { data, message } = await api.saveLarkSettings(lark.value)
+    larkMask.value = data.app_secret_masked || ''
+    larkConfigured.value = data.configured
+    larkTargetReady.value = data.targetReady
+    lark.value.app_secret = ''
+    notify(message || '已保存')
+  } catch (e) {
+    notify(`保存失败：${e.message}`, 'error')
+  } finally {
+    larkSaving.value = false
+  }
+}
+
+async function testLark() {
+  larkTesting.value = true
+  larkTest.value = null
+  try {
+    const { data } = await api.testLarkSettings(lark.value)
+    larkTest.value = data
+    lark.value.app_secret = ''
+    const fresh = (await api.getLarkSettings()).data
+    larkMask.value = fresh.app_secret_masked || larkMask.value
+    larkConfigured.value = fresh.configured
+    larkTargetReady.value = fresh.targetReady
+    notify(data.success ? '连接成功' : `连接失败：${data.error}`, data.success ? 'ok' : 'error')
+  } catch (e) {
+    larkTest.value = { success: false, error: e.message }
+    notify(`测试失败：${e.message}`, 'error')
+  } finally {
+    larkTesting.value = false
   }
 }
 
@@ -332,17 +420,14 @@ async function clearKey() {
 onMounted(() => {
   load()
   loadPublish()
+  loadLark()
 })
 </script>
 
 <template>
   <PageShell
-    :title="tab === 'ai' ? 'AI 模型设置' : '发布通道设置'"
-    :desc="
-      tab === 'ai'
-        ? '四步走：填地址 → 拉清单 → 选模型 → 测试通过再确认。配置写在页面上，不写死在代码里。'
-        : '填公众号凭据，保存即生效，不用重启。凭据只存本机文件，不入库、也不随备份带走。'
-    "
+    :title="TAB_META[tab].title"
+    :desc="TAB_META[tab].desc"
     step="FR-15 / FR-06b"
   >
     <div class="mb-4 flex gap-2">
@@ -530,7 +615,7 @@ onMounted(() => {
     </div>
 
     <!-- 发布通道：公众号 -->
-    <div v-else class="max-w-2xl rounded-xl border border-line bg-white p-5">
+    <div v-else-if="tab === 'publish'" class="max-w-2xl rounded-xl border border-line bg-white p-5">
       <div class="mb-4 flex items-center justify-between">
         <p class="text-[13px] font-medium">微信公众号</p>
         <span
@@ -632,6 +717,145 @@ onMounted(() => {
         </ul>
       </div>
       <p v-else-if="pubChannel" class="mt-4 text-[12px] text-muted">{{ pubChannel.note }}</p>
+
+      <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
+        {{ toast.text }}
+      </p>
+    </div>
+
+    <!-- 知识库归档 -->
+    <div v-else class="max-w-2xl rounded-xl border border-line bg-white p-5">
+      <div class="mb-4 rounded-lg border border-warn/40 bg-warn/5 p-3">
+        <p class="text-[12px] text-warn">
+          归档会把成稿正文写到飞书云端。织流一向是「数据默认不出本机」，所以这一步
+          <strong>只在你在发布页手动点「归档」时才发生</strong>，不会自动跑。
+        </p>
+      </div>
+
+      <div class="flex flex-col gap-3">
+        <div>
+          <label for="lark-appid" class="mb-1 block text-[12px] text-muted">App ID</label>
+          <input
+            id="lark-appid"
+            v-model="lark.app_id"
+            placeholder="cli_xxxxxxxx"
+            class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+          />
+        </div>
+        <div>
+          <label for="lark-secret" class="mb-1 block text-[12px] text-muted">App Secret</label>
+          <input
+            id="lark-secret"
+            v-model="lark.app_secret"
+            type="password"
+            :placeholder="larkMask ? `已保存（${larkMask}），留空则不修改` : '开放平台 → 凭证与基础信息'"
+            class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+          />
+          <p class="mt-1 text-[12px] text-muted">
+            仅存本机 data/lark-config.json，不入库、不随备份带走
+          </p>
+        </div>
+
+        <div>
+          <label for="lark-target" class="mb-1 block text-[12px] text-muted">归档落点</label>
+          <select
+            id="lark-target"
+            v-model="lark.target"
+            class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+          >
+            <option value="wiki">知识库节点（推荐）</option>
+            <option value="folder">云文档文件夹（知识库走不通时的退路）</option>
+          </select>
+        </div>
+
+        <div v-if="lark.target === 'wiki'">
+          <label for="lark-space" class="mb-1 block text-[12px] text-muted">知识空间 ID（space_id）</label>
+          <input
+            id="lark-space"
+            v-model="lark.space_id"
+            placeholder="测试连接成功后从下面的列表里挑"
+            class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+          />
+        </div>
+        <div v-if="lark.target === 'wiki'">
+          <label for="lark-parent" class="mb-1 block text-[12px] text-muted">
+            父节点 token（选填，留空则放在根目录）
+          </label>
+          <input
+            id="lark-parent"
+            v-model="lark.parent_node_token"
+            placeholder="wikcnXXXX，不填就归到知识库根目录"
+            class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+          />
+        </div>
+        <div v-else>
+          <label for="lark-folder" class="mb-1 block text-[12px] text-muted">文件夹 token</label>
+          <input
+            id="lark-folder"
+            v-model="lark.folder_token"
+            placeholder="云文档文件夹 URL 末尾那段"
+            class="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+          />
+        </div>
+      </div>
+
+      <div class="mt-4 flex items-center gap-3">
+        <button
+          class="rounded-lg bg-brand-ink px-4 py-2 text-[13px] text-white disabled:opacity-50"
+          :disabled="larkSaving"
+          @click="saveLark"
+        >
+          {{ larkSaving ? '保存中' : '保存' }}
+        </button>
+        <button
+          class="rounded-lg border border-line px-4 py-2 text-[13px] hover:border-brand hover:text-brand-ink disabled:opacity-50"
+          :disabled="larkTesting || !larkConfigured"
+          @click="testLark"
+        >
+          {{ larkTesting ? '测试中…' : '测试连接' }}
+        </button>
+        <span v-if="!larkConfigured" class="text-[12px] text-muted">填完 App ID 与 App Secret 才能测</span>
+        <span v-else-if="!larkTargetReady" class="text-[12px] text-warn">
+          凭据有了，但落点还没填，发布页的归档按钮不会出现
+        </span>
+      </div>
+
+      <div v-if="larkTest" class="mt-4 rounded-lg border border-line bg-bg p-3">
+        <p v-if="larkTest.success" class="text-[12px] text-ok">连接成功</p>
+        <p v-else class="text-[12px] text-danger">{{ larkTest.error }}</p>
+
+        <template v-if="larkTest.success">
+          <p v-if="larkTest.hint" class="mt-2 text-[12px] text-warn">{{ larkTest.hint }}</p>
+          <p class="mt-2 text-[12px] text-muted">可见的知识空间（点一下填进上面）：</p>
+          <ul v-if="larkTest.spaces?.length" class="mt-1 flex flex-col gap-1">
+            <li v-for="s in larkTest.spaces" :key="s.space_id">
+              <button
+                class="text-[12px] text-brand-ink hover:underline"
+                @click="lark.space_id = s.space_id"
+              >
+                {{ s.name }} · {{ s.space_id }}
+              </button>
+            </li>
+          </ul>
+          <p v-else class="mt-1 text-[12px] text-warn">
+            一个空间都列不出来：应用多半还没被加进任何知识库
+          </p>
+        </template>
+      </div>
+
+      <!-- 权限清单：这不是代码问题，写清楚免得用户以为填了就能用 -->
+      <div class="mt-4 rounded-lg border border-line bg-bg p-3">
+        <p class="text-[12px] font-medium">开放平台要做的四件事</p>
+        <ol class="mt-2 flex flex-col gap-1 text-[12px] text-muted">
+          <li>1. open.feishu.cn 创建「企业自建应用」（个人账号也能建，发布无需审核）</li>
+          <li>2. 权限管理里开通：wiki:node:create、wiki:space:read、docx:document:create、docx:document:write_only</li>
+          <li>3. 版本管理与发布 → 创建版本并发布</li>
+          <li>4. 飞书里打开目标知识库 → 设置 → 成员，把这个应用（或含它的群组）加为成员</li>
+        </ol>
+        <p class="mt-2 text-[12px] text-warn">
+          第 4 步最容易漏：只给了 scope 不给成员身份，建节点会直接 permission_denied。
+        </p>
+      </div>
 
       <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">
         {{ toast.text }}

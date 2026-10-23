@@ -352,6 +352,11 @@ function migrate() {
   if (!postCols.includes('content_type')) db.exec('ALTER TABLE posts ADD COLUMN content_type TEXT')
   if (!postCols.includes('word_count')) db.exec('ALTER TABLE posts ADD COLUMN word_count INTEGER')
 
+  // 归档落点（飞书知识库）：记下来一是能在列表里显示"已归档"，
+  // 二是防止同一个按钮点两下在知识库长出两篇同名文档——那边没有我们的回收站
+  if (!draftCols.includes('archive_url')) db.exec('ALTER TABLE drafts ADD COLUMN archive_url TEXT')
+  if (!draftCols.includes('archived_at')) db.exec('ALTER TABLE drafts ADD COLUMN archived_at TEXT')
+
   backfillPublishes()
   migrateOnce()
 }

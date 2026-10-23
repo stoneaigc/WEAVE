@@ -127,9 +127,12 @@ content-hub/
 │     ├─ publishConfig.js 发布通道凭据（落 data/publish-config.json，不入库）
 │     ├─ publishLog.js    发布台账唯一写入口（自动发布 / 手动补记共用一套口径）
 │     ├─ trash.js         回收站（整行搬移而非软删，理由见文件头注释）
+│     ├─ larkConfig.js    飞书归档凭据（落 data/lark-config.json，不入库）
+│     ├─ larkWiki.js      飞书知识库归档（Markdown → 官方 convert → 插块）
 │     ├─ aiConfig.js      AI 供应商预设、协议识别、模型别名
 │     ├─ paging.js        统一分页
-│     └─ routes/          settings / hotspots / topics / drafts / publishes / trash / accounts / materials / schedules / system
+│     └─ routes/          settings / hotspots / topics / drafts / publishes / trash / lark
+│                         / accounts / materials / schedules / system
 ├─ web/                   前端：Vue 3 + Vite + Tailwind v4（SPA）
 │  └─ src/views/          10 个屏（含后加的「定时任务」「回收站」）
 ├─ docs/                  PRD、实施规划、技术架构、数据源定档结论、原型图
@@ -296,7 +299,7 @@ MVP 的 8 个屏全部可跑，其后又加了「定时任务」与「回收站�
 **已知缺口**（截至 2026-10-23）：
 
 - **备份只有本机这一份**。虽然有每日 `VACUUM INTO` 干净副本，但它跟原库躺在同一块盘上——盘坏了、机器丢了，两边一起没。要真保险就把 `data/backups/` 同步到另一台机器或网盘。
-- **飞书知识库写入未接**。
+- **飞书知识库归档的代码已就位，但没用真实凭据端到端跑过**。链路是核准过的（官方 convert 接口把 Markdown 转成 blocks），卡点全在租户侧：应用是否建好、scope 是否开通、应用是否被加进知识库成员。**这三个只能你用自己的飞书验证**——见设置页「知识库归档」里的四步清单。
 
 已补齐的一轮（2026-10-23）：
 
@@ -304,6 +307,12 @@ MVP 的 8 个屏全部可跑，其后又加了「定时任务」与「回收站�
 - **删除可逆（`server/src/trash.js` + `routes/trash.js` + 回收站页）**。成稿 / 选题 / 素材删除改为整行搬进 `trash` 表，30 天内可还原，还原后 id 与从表（成稿的各平台适配版）一起回来。
   - 为什么不用「加 `deleted_at` 软删」：`topics` 上有 `UNIQUE(hotspot_id)`、`materials` 上有 `UNIQUE(content_hash)`，软删的行继续占着唯一位——删掉一个选题后同一个热点就再也转不进来，等于悄悄改掉了「删除」的语义。搬走则唯一位照常释放。
   - 还原撞唯一约束怎么办：选题丢掉 `hotspot_id` 后放回（选题内容本身不受影响）；素材撞 `content_hash` 直接报错，不静默改数据。
+- **飞书知识库归档（`server/src/larkWiki.js` + `routes/lark.js` + 设置页「知识库归档」页签）**。成稿一键归档到飞书，单向（织流 → 飞书），**手动触发、不做定时**——织流一向「数据默认不出本机」，归档会把正文送上云端，自动跑等于在没有前提的情况下持续外发。
+  - 跟现有飞书通道是**两回事**：`notifier.js` 的飞书是群机器人 webhook，只能发消息，换不到 `tenant_access_token`，写不了知识库。归档走的是自建应用。
+  - 四步链路：换 tenant token → 建 docx（wiki 节点或云文档文件夹）→ **官方 `POST /open-apis/docx/v1/documents/blocks/convert` 把 Markdown 转成 blocks** → 批量插块。用官方转换接口而不是自己解析 Markdown，成稿里的标题/列表/引用/代码块才有保障。
+  - 顺序是「先建空文档再写内容」：反过来内容写失败会留下一个已挂进知识库的空节点，那边的垃圾没有我们的回收站可用。
+  - 归档结果记在 `drafts.archive_url`，已归档再点会先确认（防在飞书里长出两篇同名文档）。
+  - 退路内置：落点可配「知识库节点 / 云文档文件夹」，知识库权限拿不到时改用文件夹，不用改代码。
 
 已完成的一轮加固：热点新鲜窗口与过期清理、AIHOT 双源去重隔离、时间口径统一、监听回环 + 跨站写保护 + SSRF 防护、前端请求超时与错误处理、导出/日期的本地化修正。
 
