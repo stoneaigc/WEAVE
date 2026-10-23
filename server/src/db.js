@@ -357,6 +357,16 @@ function migrate() {
   if (!draftCols.includes('archive_url')) db.exec('ALTER TABLE drafts ADD COLUMN archive_url TEXT')
   if (!draftCols.includes('archived_at')) db.exec('ALTER TABLE drafts ADD COLUMN archived_at TEXT')
 
+  /**
+   * 排版用的结构化正文（Markdown 子集），与 body 并存而不是替换它。
+   *
+   * 为什么不直接把 body 改成 Markdown：body 是纯散文，多平台适配（adapter.js）、
+   * 公众号发布（publishers.bodyToHtml）、飞书归档（larkWiki）三处都在消费它，
+   * 改语义会一次性波及这三条链路，而历史成稿的 body 也不该被悄悄重写。
+   * 所以它只是一份「可选的排版源」：有就按它渲染，没有排版器退回按 body 分段。
+   */
+  if (!draftCols.includes('outline_md')) db.exec('ALTER TABLE drafts ADD COLUMN outline_md TEXT')
+
   backfillPublishes()
   migrateOnce()
 }

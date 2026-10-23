@@ -6,13 +6,20 @@ import { adapt, PLATFORMS } from '../adapter.js'
 import { recordAutoPublish, recordPublish } from '../publishLog.js'
 import { moveToTrash } from '../trash.js'
 import { publish, publishInfo } from '../publishers.js'
+import { renderArticle, listThemes, outlineToText } from '../layout.js'
 
 const router = Router()
 
 /**
- * 成稿提示词：固化《做课的方法》五段骨架。
- * 这是全系统唯一依赖模型质量的地方，所以提示词写死在服务端而不是前端传，
- * 免得不同入口生成的文章结构不一致。
+ * 成稿提示词：固化《做课的方法》五段骨架，并输出结构化 Markdown。
+ *
+ * 为什么改成 Markdown（原来是「不要写小标题、不要分点罗列」）：
+ * 那条约束是为了口语散文感，代价是发到公众号是一整面文字墙——
+ * 排版器没有小标题和要点块可以渲染，只能做出字号和行距。
+ * 现在让模型直接产出结构，正文纯文本由它派生（见 outlineToText），
+ * 于是多平台适配、飞书归档、公众号发布这些消费纯文本的链路一行都不用改。
+ *
+ * 标记语法刻意限制到四种：语法越多模型越容易写错，写错的部分会原样显示给读者。
  */
 function buildPrompt({ title, angle, platform }) {
   return (
@@ -27,12 +34,40 @@ function buildPrompt({ title, angle, platform }) {
     `3. 新答案：给出一句话方法论，讲清现在该怎么做\n` +
     `4. 工具包：给出 3 步可以立刻上手的操作\n` +
     `5. 收尾：一句话记忆点，自然收束\n` +
+    `\n排版：用 Markdown 写，但只用下面这四种标记\n` +
+    `- \`## 小标题\`：每一节开头给一个，6-12 字，全文最多 4 个\n` +
+    `- \`- 要点\`：第 4 节「3 步操作」必须写成 3 条要点，其余节不要滥用\n` +
+    `- \`> 金句\`：最后那句记忆点用引用块，全文只用一次\n` +
+    `- \`**加粗**\`：每节最多一处，标该节最关键的那一句\n` +
     `\n硬性要求：\n` +
-    `- 不要写小标题，用连续段落推进\n` +
+    `- 不要输出文章标题，标题是单独字段\n` +
     `- 不要出现「首先/其次/最后」「综上所述」这类套话\n` +
-    `- 不要分点罗列 1.2.3.\n` +
+    `- 不要用有序列表、表格、代码块围栏、图片语法、链接语法\n` +
     `- 不要编造具体数据、公司名、人名\n` +
     `- 直接输出正文，不要任何开头说明`
+  )
+}
+
+/**
+ * 把已有散文正文升级成结构化 Markdown（存量成稿用）。
+ * 只加标记不改内容——否则「排版一下」会变成「重写一遍」，用户改过的地方全丢。
+ */
+function buildStructurePrompt({ title, body }) {
+  return (
+    `你是公众号排版编辑。下面是一篇已经写好的文章，只做格式加工，不写新内容。\n\n` +
+    `标题：${title}\n\n原文：\n${body}\n\n` +
+    `规则：\n` +
+    `1. 措辞一个字都不改：不润色、不缩写、不扩写、不增删句子。\n` +
+    `2. 不要把标题写进正文——标题是单独字段，正文里重复一遍是错的。\n` +
+    `3. \`## 小标题\`：每个自然段群前面加一个，6-12 字，全文不超过 4 个。` +
+    `小标题是你新写的概括，不算改内容。\n` +
+    `4. \`- 要点\`：原文里出现「三步」「先…然后…最后」「第一…第二」这类成组步骤时，` +
+    `拆成要点条目，每条沿用原文措辞，不要改写。\n` +
+    `5. \`> 金句\`：把结尾那句记忆点改成引用块，并在原来的位置删掉它——` +
+    `同一个句子不要既是普通段落又是引用块。\n` +
+    `6. \`**加粗**\`：每节最多一处，标该节最关键的那一句。\n` +
+    `7. 不要用有序列表、表格、代码块围栏、图片语法、链接语法。\n` +
+    `\n直接输出加完标记的全文，不要任何说明。`
   )
 }
 
@@ -171,16 +206,25 @@ router.post('/generate', async (req, res) => {
       maxTokens: 2400
     })
 
-    let content = String(r.content || '').trim()
+    let md = String(r.content || '').trim()
     // 万一模型还是写了开场白，把第一段客套话剥掉
-    content = content.replace(/^(好的|当然|以下是|这是一篇).{0,40}?[：:]\s*/i, '').trim()
-    if (!content) return res.status(502).json({ ok: false, error: '模型返回空内容，请重试或更换模型' })
+    md = md.replace(/^(好的|当然|以下是|这是一篇).{0,40}?[：:]\s*/i, '').trim()
+    // 模型偶尔会把整篇塞进代码块围栏里，剥掉，否则标记全变成纯文本
+    md = md.replace(/^```[a-zA-Z]*\s*\n?/, '').replace(/\n?```\s*$/, '').trim()
+    if (!md) return res.status(502).json({ ok: false, error: '模型返回空内容，请重试或更换模型' })
+
+    /**
+     * 纯文本正文由结构化正文派生，而不是反过来。
+     * 多平台适配（adapter.js）与飞书归档吃的都是纯文本，让它们各自解析一遍
+     * Markdown 不如在这里统一剥一次标记——剥错了只有一处要改。
+     */
+    const content = outlineToText(md)
 
     if (existed) {
       db.prepare(
-        `UPDATE drafts SET title = ?, body = ?, ai_generated = 1, model = ?, cost_ms = ?,
+        `UPDATE drafts SET title = ?, body = ?, outline_md = ?, ai_generated = 1, model = ?, cost_ms = ?,
          word_count = ?, updated_at = datetime('now','localtime') WHERE id = ?`
-      ).run(title, content, r.model, r.costMs, content.length, existed.id)
+      ).run(title, content, md, r.model, r.costMs, content.length, existed.id)
       // 正文变了，旧平台的适配版本就失效了，重新适配时才生成
       db.prepare('DELETE FROM draft_versions WHERE draft_id = ?').run(existed.id)
       db.prepare("UPDATE topics SET status = 'drafting', updated_at = datetime('now','localtime') WHERE id = ?").run(topicId)
@@ -189,10 +233,10 @@ router.post('/generate', async (req, res) => {
 
     const info = db
       .prepare(
-        `INSERT INTO drafts (topic_id, title, body, status, ai_generated, model, cost_ms, word_count)
-         VALUES (?, ?, ?, 'draft', 1, ?, ?, ?)`
+        `INSERT INTO drafts (topic_id, title, body, outline_md, status, ai_generated, model, cost_ms, word_count)
+         VALUES (?, ?, ?, ?, 'draft', 1, ?, ?, ?)`
       )
-      .run(topicId || null, title, content, r.model, r.costMs, content.length)
+      .run(topicId || null, title, content, md, r.model, r.costMs, content.length)
 
     if (topicId) {
       db.prepare("UPDATE topics SET status = 'drafting', updated_at = datetime('now','localtime') WHERE id = ?").run(topicId)
@@ -206,6 +250,94 @@ router.post('/generate', async (req, res) => {
   } catch (e) {
     res.status(500).json({ ok: false, error: String(e.message || e) })
   }
+})
+
+/* ------------------------------------------------------------------ *
+ * 排版：结构化正文 → 公众号可用的内联样式 HTML
+ * ------------------------------------------------------------------ */
+
+router.get('/layout/themes', (req, res) => {
+  res.json({ ok: true, data: { themes: listThemes() } })
+})
+
+/**
+ * 渲染排版稿。
+ *
+ * 走 GET 而不是 POST：渲染是纯函数（同一份正文 + 同一皮肤必然同一结果），
+ * 没有副作用，用 GET 才能被浏览器缓存、也方便直接在新标签里打开。
+ */
+router.get('/:id/render', (req, res) => {
+  const id = Number(req.params.id)
+  const draft = db.prepare('SELECT id, title, body, outline_md FROM drafts WHERE id = ?').get(id)
+  if (!draft) return res.status(404).json({ ok: false, error: '成稿不存在' })
+
+  const theme = String(req.query.theme || 'classic')
+  const html = renderArticle({
+    md: draft.outline_md,
+    body: draft.body,
+    title: req.query.title === '1' ? draft.title : '',
+    theme,
+    footer: String(req.query.footer || '')
+  })
+
+  res.json({
+    ok: true,
+    data: {
+      html,
+      theme: (listThemes().find((t) => t.key === theme) || listThemes()[0]).key,
+      structured: Boolean(String(draft.outline_md || '').trim())
+    }
+  })
+})
+
+/** 把已有散文正文升级成结构化 Markdown；已有的话就是重新打一遍标记 */
+router.post('/:id/structure', async (req, res) => {
+  const id = Number(req.params.id)
+  const draft = db.prepare('SELECT id, title, body FROM drafts WHERE id = ?').get(id)
+  if (!draft) return res.status(404).json({ ok: false, error: '成稿不存在' })
+  if (!String(draft.body || '').trim()) {
+    return res.status(400).json({ ok: false, error: '正文为空，先写一篇再来排版' })
+  }
+
+  try {
+    const r = await chatComplete({
+      kind: 'draft',
+      messages: [
+        { role: 'user', content: buildStructurePrompt({ title: draft.title, body: draft.body }) }
+      ],
+      temperature: 0.3, // 排版是「改格式不是改内容」，温度高了模型会顺手润色
+      maxTokens: 3000
+    })
+
+    let md = String(r.content || '').trim()
+    md = md.replace(/^(好的|当然|以下是).{0,40}?[：:]\s*/i, '').trim()
+    md = md.replace(/^```[a-zA-Z]*\s*\n?/, '').replace(/\n?```\s*$/, '').trim()
+    if (!md) return res.status(502).json({ ok: false, error: '模型返回空内容，请重试' })
+
+    db.prepare(
+      `UPDATE drafts SET outline_md = ?, updated_at = datetime('now','localtime') WHERE id = ?`
+    ).run(md, id)
+
+    res.json({
+      ok: true,
+      data: { outline: md, costMs: r.costMs },
+      message: `已生成排版结构（${md.length} 字），去「排版」里看看`
+    })
+  } catch (e) {
+    res.status(500).json({ ok: false, error: String(e.message || e) })
+  }
+})
+
+/** 手改结构化正文：自动打标难免有不合意的地方，改完直接存回去 */
+router.put('/:id/outline', (req, res) => {
+  const id = Number(req.params.id)
+  const info = db
+    .prepare(
+      `UPDATE drafts SET outline_md = ?, updated_at = datetime('now','localtime') WHERE id = ?`
+    )
+    .run(String(req.body?.outline || ''), id)
+  if (!info.changes) return res.status(404).json({ ok: false, error: '成稿不存在' })
+  res.json({ ok: true, message: '排版结构已保存' })
 })
 
 /**
@@ -299,8 +431,9 @@ router.post('/refine', async (req, res) => {
     if (!content) return res.status(502).json({ ok: false, error: '模型返回空内容，请重试' })
 
     if (draftId) {
+      // 调优改的是散文正文，旧排版结构同步失效（理由同 PUT /:id）
       db.prepare(
-        `UPDATE drafts SET body = ?, word_count = ?, ai_generated = 1, model = ?, cost_ms = ?,
+        `UPDATE drafts SET body = ?, outline_md = NULL, word_count = ?, ai_generated = 1, model = ?, cost_ms = ?,
          updated_at = datetime('now','localtime') WHERE id = ?`
       ).run(content, content.length, r.model, r.costMs, draftId)
       db.prepare('DELETE FROM draft_versions WHERE draft_id = ?').run(draftId)
@@ -334,11 +467,14 @@ router.put('/:id', (req, res) => {
   const body = String(req.body?.body || '')
   if (!title) return res.status(400).json({ ok: false, error: '标题不能为空' })
 
+  // 排版结构是从纯文本正文派生出来的，正文一改它必然失效；
+  // 留着旧结构只会让排版预览和正文对不上，所以直接清掉，让用户重新点一次。
   db.prepare(
-    `UPDATE drafts SET title = ?, body = ?, word_count = ?, updated_at = datetime('now','localtime')
+    `UPDATE drafts SET title = ?, body = ?, outline_md = NULL, word_count = ?,
+     updated_at = datetime('now','localtime')
      WHERE id = ?`
   ).run(title, body, body.length, id)
-  res.json({ ok: true, data: { id }, message: '已保存' })
+  res.json({ ok: true, data: { id }, message: '已保存（排版结构已失效，需重新生成）' })
 })
 
 router.patch('/:id/status', (req, res) => {

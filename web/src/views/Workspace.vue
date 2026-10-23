@@ -47,6 +47,115 @@ const editText = ref('')
 
 const wordCount = computed(() => body.value.replace(/\s/g, '').length)
 
+/* ------------------------------------------------------------------ *
+ * 排版（公众号）
+ *
+ * 为什么单独做这一步而不是直接发：公众号自动发布要已认证的服务号/订阅号，
+ * 没认证时那条路根本走不通。而「复制带内联样式的 HTML → 粘贴进后台」不需要任何资质，
+ * 现在就能用，所以它是默认路径，API 发布是配置好之后才出现的加分项。
+ * ------------------------------------------------------------------ */
+const themes = ref([])
+const layoutTheme = ref('classic')
+const footerText = ref('')
+const withTitle = ref(false)
+const outline = ref('')
+const layoutHtml = ref('')
+const structured = ref(false)
+const structuring = ref(false)
+const editingOutline = ref(false)
+
+async function loadThemes() {
+  try {
+    const { data } = await api.getLayoutThemes()
+    themes.value = data.themes || []
+  } catch {
+    themes.value = [{ key: 'classic', label: '极简留白' }]
+  }
+}
+
+async function loadRender() {
+  if (!draftId.value) {
+    layoutHtml.value = ''
+    return
+  }
+  try {
+    const { data } = await api.renderDraft(draftId.value, {
+      theme: layoutTheme.value,
+      footer: footerText.value,
+      title: withTitle.value ? '1' : '0'
+    })
+    layoutHtml.value = data.html
+    structured.value = data.structured
+  } catch (e) {
+    notify(`排版失败：${e.message}`, 'error')
+  }
+}
+
+async function doStructure() {
+  if (!draftId.value) return
+  structuring.value = true
+  notify('正在给正文加排版标记…')
+  try {
+    const { data } = await api.structureDraft(draftId.value)
+    outline.value = data.outline || ''
+    await loadRender()
+    notify(`排版结构已生成（${(data.costMs / 1000).toFixed(1)}s）`)
+  } catch (e) {
+    notify(`生成排版结构失败：${e.message}`, 'error')
+  } finally {
+    structuring.value = false
+  }
+}
+
+async function saveOutline() {
+  if (!draftId.value) return
+  try {
+    await api.updateDraftOutline(draftId.value, outline.value)
+    editingOutline.value = false
+    await loadRender()
+    notify('排版结构已保存')
+  } catch (e) {
+    notify(`保存失败：${e.message}`, 'error')
+  }
+}
+
+/**
+ * 复制富文本：公众号后台只认剪贴板里的 text/html，复制纯文本会丢掉全部样式。
+ * ClipboardItem 在非 https 且非 localhost 下不可用，所以带 execCommand 兜底——
+ * 那条老路子在本地起的服务上也能把富文本复制出去。
+ */
+async function copyRichText() {
+  if (!layoutHtml.value) return
+  try {
+    if (window.ClipboardItem) {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'text/html': new Blob([layoutHtml.value], { type: 'text/html' }),
+          'text/plain': new Blob([body.value], { type: 'text/plain' })
+        })
+      ])
+      notify('已复制排版稿，去公众号后台正文区粘贴')
+      return
+    }
+  } catch {
+    /* 落到下面的兜底 */
+  }
+
+  const holder = document.createElement('div')
+  holder.contentEditable = 'true'
+  holder.innerHTML = layoutHtml.value
+  holder.style.cssText = 'position:fixed;left:-9999px;top:0'
+  document.body.appendChild(holder)
+  const range = document.createRange()
+  range.selectNodeContents(holder)
+  const sel = window.getSelection()
+  sel.removeAllRanges()
+  sel.addRange(range)
+  const ok = document.execCommand('copy')
+  document.body.removeChild(holder)
+  notify(ok ? '已复制排版稿，去公众号后台正文区粘贴' : '复制失败，请手动选中预览区内容复制', ok ? 'info' : 'error')
+}
+
 async function loadTopics(page = topicPaging.value.page, perPage = topicPaging.value.perPage) {
   try {
     const { data } = await api.getTopics({
@@ -83,7 +192,9 @@ async function pickTopic(t) {
     draftId.value = data.id
     title.value = data.title
     body.value = data.body || ''
+    outline.value = data.outline_md || ''
     versions.value = data.versions || []
+    await loadRender()
   } catch (e) {
     if (seq !== pickSeq) return
     notify(`载入成稿失败：${e.message}`, 'error')
@@ -95,7 +206,9 @@ async function openDraft(id) {
   draftId.value = data.id
   title.value = data.title
   body.value = data.body || ''
+  outline.value = data.outline_md || ''
   versions.value = data.versions || []
+  await loadRender()
 }
 
 async function generate() {
@@ -261,6 +374,7 @@ onMounted(async () => {
   } catch {
     /* 未配置也不影响手动写作 */
   }
+  await loadThemes()
   await loadTopics()
 
   // 从选题池点「去写」进来时自动定位
@@ -408,6 +522,89 @@ onMounted(async () => {
           placeholder="正文。点「AI 成稿」自动生成，也可以直接粘贴或手写。"
           class="w-full rounded-lg border border-line p-3 text-[13px] leading-relaxed outline-none focus:border-brand"
         ></textarea>
+
+        <!-- 排版：结构化正文 → 公众号可用的内联样式 HTML -->
+        <div v-if="draftId" class="mt-4 border-t border-line pt-4">
+          <div class="mb-2 flex flex-wrap items-center gap-2">
+            <p class="text-[13px] font-medium">排版 · 公众号</p>
+            <button
+              class="rounded-lg px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+              :class="aiReady ? 'bg-brand' : 'bg-gray-300'"
+              :disabled="!aiReady || structuring || !body.trim()"
+              :title="aiReady ? '' : '请先在 AI 模型设置页完成配置'"
+              @click="doStructure"
+            >
+              {{ structuring ? '生成中…' : structured ? '重新打标记' : '生成排版结构' }}
+            </button>
+            <select
+              v-model="layoutTheme"
+              aria-label="排版皮肤"
+              class="rounded-lg border border-line px-2 py-1.5 text-[12px] outline-none focus:border-brand"
+              @change="loadRender"
+            >
+              <option v-for="t in themes" :key="t.key" :value="t.key">{{ t.label }}</option>
+            </select>
+            <button
+              class="rounded-lg border border-line px-2.5 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
+              @click="editingOutline = !editingOutline"
+            >
+              {{ editingOutline ? '收起结构' : '编辑结构' }}
+            </button>
+            <button
+              class="rounded-lg border border-brand bg-brand-ink px-3 py-1.5 text-[12px] text-white disabled:opacity-50"
+              :disabled="!layoutHtml"
+              @click="copyRichText"
+            >
+              复制富文本
+            </button>
+            <span class="ml-auto text-[12px] text-muted">
+              {{ structured ? '已结构化' : '未结构化 · 按纯文本排版' }}
+            </span>
+          </div>
+
+          <div class="mb-2 flex flex-wrap items-center gap-3">
+            <input
+              v-model="footerText"
+              aria-label="尾部引导语"
+              placeholder="尾部引导语（留空则不显示）"
+              class="flex-1 rounded-lg border border-line px-2.5 py-1.5 text-[12px] outline-none focus:border-brand"
+              @change="loadRender"
+            />
+            <label class="flex items-center gap-1.5 text-[12px] text-muted">
+              <input v-model="withTitle" type="checkbox" class="accent-brand" @change="loadRender" />
+              正文里带标题
+            </label>
+          </div>
+
+          <div v-if="editingOutline" class="mb-2">
+            <textarea
+              v-model="outline"
+              rows="12"
+              aria-label="结构化正文"
+              placeholder="Markdown 子集：## 小标题 / - 要点 / > 金句 / **加粗**"
+              class="w-full rounded-lg border border-brand p-2 text-[12px] leading-relaxed outline-none"
+            ></textarea>
+            <button
+              class="mt-1 rounded-lg border border-brand bg-brand-ink px-3 py-1.5 text-[12px] text-white"
+              @click="saveOutline"
+            >
+              保存结构
+            </button>
+          </div>
+
+          <!-- 手机框预览：宽度锁死 375 是为了按公众号实际阅读宽度看排版 -->
+          <div class="mt-3 flex justify-center">
+            <div class="w-[375px] max-w-full rounded-2xl border border-line bg-white p-3">
+              <div class="max-h-[420px] overflow-auto">
+                <!-- 内容由服务端渲染并已做 HTML 转义，不含用户可控的原始标签 -->
+                <div v-html="layoutHtml"></div>
+              </div>
+            </div>
+          </div>
+          <p class="mt-2 text-[12px] text-muted">
+            复制后直接粘贴进公众号后台正文区，样式会保留。HTML 里的本地图片不会被微信抓取，图片需单独上传。
+          </p>
+        </div>
 
         <!-- 适配结果 -->
         <div v-if="draftId" class="mt-4 border-t border-line pt-4">

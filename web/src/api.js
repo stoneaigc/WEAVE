@@ -122,6 +122,12 @@ export const api = {
   removeDraftVersion: (id, platform) => del(`/drafts/${id}/versions/${platform}`),
   publishDraft: (id, platform) => post(`/drafts/${id}/publish/${platform}`),
 
+  // 排版：结构化正文 → 公众号可用的内联样式 HTML
+  getLayoutThemes: () => request('/drafts/layout/themes'),
+  renderDraft: (id, params = {}) => request(`/drafts/${id}/render${qs(params)}`),
+  structureDraft: (id) => post(`/drafts/${id}/structure`),
+  updateDraftOutline: (id, outline) => put(`/drafts/${id}/outline`, { outline }),
+
   // 发布台账：发过什么、发在哪个平台、什么时候
   getPublishes: (params = {}) => request(`/publishes${qs(params)}`),
   getPublishStats: () => request('/publishes/stats'),
