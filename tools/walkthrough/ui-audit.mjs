@@ -74,9 +74,16 @@ async function main() {
           overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 2,
           scrollW: document.documentElement.scrollWidth,
           clientW: document.documentElement.clientWidth,
-          /** 有没有滚动容器横向溢出 */
+          /**
+           * 有没有横向溢出。
+           *
+           * 必须排除 text-overflow: ellipsis 的元素：truncate 的 span 天生
+           * scrollWidth > clientWidth——那正是它被截断的证据，不是布局坏了。
+           * 不排除的话看板标题会被逐条误报，真溢出反而淹没在噪音里。
+           */
           wideNodes: [...document.querySelectorAll('*')]
             .filter((el) => el.scrollWidth > el.clientWidth + 8 && el.clientWidth > 300)
+            .filter((el) => getComputedStyle(el).textOverflow !== 'ellipsis')
             .slice(0, 3)
             .map((el) => `${el.tagName}.${String(el.className).slice(0, 40)} ${el.scrollWidth}>${el.clientWidth}`),
           heading: (document.querySelector('h1,h2,header')?.innerText || '').slice(0, 60).replace(/\n/g, ' '),
