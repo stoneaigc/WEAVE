@@ -8,6 +8,7 @@ import settingsRoutes from './routes/settings.js'
 import hotspotsRoutes from './routes/hotspots.js'
 import topicsRoutes from './routes/topics.js'
 import draftsRoutes from './routes/drafts.js'
+import publishesRoutes from './routes/publishes.js'
 import accountsRoutes from './routes/accounts.js'
 import materialsRoutes from './routes/materials.js'
 import schedulesRoutes, { notifies } from './routes/schedules.js'
@@ -84,6 +85,7 @@ app.use('/api/settings', settingsRoutes)
 app.use('/api/hotspots', hotspotsRoutes)
 app.use('/api/topics', topicsRoutes)
 app.use('/api/drafts', draftsRoutes)
+app.use('/api/publishes', publishesRoutes)
 app.use('/api/accounts', accountsRoutes)
 app.use('/api/materials', materialsRoutes)
 app.use('/api/schedules', schedulesRoutes)

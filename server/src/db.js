@@ -12,6 +12,15 @@ fs.mkdirSync(DATA_DIR, { recursive: true })
 const db = new Database(path.join(DATA_DIR, 'content-hub.db'))
 db.pragma('journal_mode = WAL')
 
+/**
+ * 建表前先记下哪些表是「这次才出现的」。
+ * migrate() 里的补建逻辑要靠它判断"是不是新表"——一旦 CREATE TABLE IF NOT EXISTS
+ * 跑完，这个信息就没了，之后每次启动都只会看到"表已存在"。
+ */
+const preExistingTables = new Set(
+  db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name)
+)
+
 db.exec(`
 CREATE TABLE IF NOT EXISTS sources (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -234,6 +243,35 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_schedule_runs_task ON schedule_runs(schedule_id, id DESC);
+
+/**
+ * 发布台账 —— 「哪一篇在哪个平台什么时候发出去了」的唯一事实来源。
+ *
+ * 以前只靠 drafts.status='published' 这一个布尔位，它答不了三件事：
+ * 哪天发的、发在哪个平台、同一篇发过几次。而 PRD 的「发布转化」
+ * 和「本周已发」都在问这些，于是那两个数一直是用成稿状态凑出来的近似值
+ * （还被「发完又改了一次稿」这种操作污染）。
+ *
+ * way 区分两种来源：
+ *   auto   —— 走 publishers.js 自动通道发出去的，带 remote_id
+ *   manual —— 复制粘贴手动发的，用户在发布页补记一笔
+ * 两种都算已发布，但追溯时能分清是系统发的还是人发的。
+ */
+CREATE TABLE IF NOT EXISTS publishes (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  draft_id     INTEGER,
+  title        TEXT,
+  platform     TEXT NOT NULL,
+  way          TEXT NOT NULL DEFAULT 'manual',
+  status       TEXT NOT NULL DEFAULT 'success',
+  url          TEXT,
+  remote_id    TEXT,
+  note         TEXT,
+  published_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_publishes_time ON publishes(published_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_publishes_draft ON publishes(draft_id);
 `)
 
 /**
@@ -298,7 +336,41 @@ function migrate() {
   if (!postCols.includes('content_type')) db.exec('ALTER TABLE posts ADD COLUMN content_type TEXT')
   if (!postCols.includes('word_count')) db.exec('ALTER TABLE posts ADD COLUMN word_count INTEGER')
 
+  backfillPublishes()
   migrateOnce()
+}
+
+/**
+ * 发布台账补建（只在表是本次新建时跑一次）。
+ *
+ * 老库里已经标成「已发布」的成稿，不能因为建了新表就凭空不算数——
+ * 否则用户一升级就会看到「本周已发」从 3 变成 0，只会理解成数据丢了。
+ * 所以建表时把这些成稿补成 manual 记录。
+ *
+ * 平台只能填 unknown：老数据压根没记录发到哪儿，硬猜一个比留空更糟
+ * （会让人以为「这篇发在小红书」）。note 里写明这是迁移补的，可删。
+ *
+ * 为什么用「表是不是刚建」当开关，而不是记一个水位：
+ * 用户之后删掉某条补记是正常操作，不该在下次启动时被重新灌回来。
+ */
+function backfillPublishes() {
+  if (preExistingTables.has('publishes')) return
+
+  const rows = db
+    .prepare("SELECT id, title, updated_at FROM drafts WHERE status = 'published'")
+    .all()
+  if (!rows.length) return
+
+  const insert = db.prepare(
+    `INSERT INTO publishes (draft_id, title, platform, way, status, note, published_at, created_at)
+     VALUES (?, ?, 'unknown', 'manual', 'success', ?, ?, datetime('now','localtime'))`
+  )
+  const tx = db.transaction((list) => {
+    for (const r of list) {
+      insert.run(r.id, r.title, '迁移自建表前已标为「已发布」的成稿，平台未记录', r.updated_at)
+    }
+  })
+  tx(rows)
 }
 
 /** SQLite 自带的 schema 版本号 —— 单调递增，用来给「一次性数据迁移」打水位 */

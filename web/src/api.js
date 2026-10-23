@@ -122,6 +122,12 @@ export const api = {
   removeDraftVersion: (id, platform) => del(`/drafts/${id}/versions/${platform}`),
   publishDraft: (id, platform) => post(`/drafts/${id}/publish/${platform}`),
 
+  // 发布台账：发过什么、发在哪个平台、什么时候
+  getPublishes: (params = {}) => request(`/publishes${qs(params)}`),
+  getPublishStats: () => request('/publishes/stats'),
+  createPublish: (payload) => post('/publishes', payload),
+  deletePublish: (id) => del(`/publishes/${id}`),
+
   getAccounts: (params = {}) => request(`/accounts${qs(params)}`),
   createAccount: (payload) => post('/accounts', payload),
   getAccount: (id) => request(`/accounts/${id}`),

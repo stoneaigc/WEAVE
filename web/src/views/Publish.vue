@@ -20,6 +20,108 @@ const detailLoading = ref(false)
 const loading = ref(false)
 const platformsMap = ref({})
 
+/* ---------------- 发布台账 ---------------- */
+const ledger = ref([])
+const ledgerPaging = ref({ ...DEFAULT_PAGING })
+const ledgerLoading = ref(false)
+const stats = ref({ week: 0, month: 0, total: 0, byPlatform: [], daily: [] })
+const platformLabels = ref({})
+const filterPlatform = ref('')
+const filterWay = ref('')
+const ledgerKeyword = ref('')
+
+/** 正在补记的成稿 id，以及那张小表单 */
+const logging = ref(null)
+const logForm = ref({ platform: '', published_at: '', url: '', note: '' })
+
+function todayStr() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+async function loadStats() {
+  try {
+    stats.value = (await api.getPublishStats()).data
+  } catch {
+    /* 概览是锦上添花，取不到不能拖住整页 */
+  }
+}
+
+async function loadLedger(page = ledgerPaging.value.page, perPage = ledgerPaging.value.perPage) {
+  ledgerLoading.value = true
+  try {
+    const { data } = await api.getPublishes({
+      platform: filterPlatform.value,
+      way: filterWay.value,
+      q: ledgerKeyword.value,
+      page,
+      perPage
+    })
+    ledger.value = data.items
+    ledgerPaging.value = data.pagination
+    platformLabels.value = data.platforms || {}
+  } catch (e) {
+    notify(e.message, 'error')
+  } finally {
+    ledgerLoading.value = false
+  }
+}
+
+function onLedgerPagingChange(p) {
+  loadLedger(p.page, p.perPage)
+}
+
+/**
+ * 「标已发」改成「记发布」：原来那个按钮只翻状态位，翻完还是查不出
+ * 发在哪个平台、哪天发的。这里多问一句平台与日期，顺手就把台账记了。
+ */
+function openLog(it) {
+  if (logging.value === it.id) {
+    logging.value = null
+    return
+  }
+  logging.value = it.id
+  logForm.value = { platform: platforms.value[0]?.key || '', published_at: todayStr(), url: '', note: '' }
+}
+
+async function submitLog(it) {
+  if (!logForm.value.platform) {
+    notify('先选一个平台', 'error')
+    return
+  }
+  try {
+    await api.createPublish({
+      draft_id: it.id,
+      title: it.title,
+      platform: logForm.value.platform,
+      published_at: logForm.value.published_at,
+      url: logForm.value.url,
+      note: logForm.value.note
+    })
+    it.status = 'published'
+    logging.value = null
+    notify('已记入发布台账')
+    await Promise.all([loadLedger(), loadStats()])
+  } catch (e) {
+    notify(`记录失败：${e.message}`, 'error')
+  }
+}
+
+async function removeLog(row) {
+  if (!confirm(`从台账里删掉「${row.title}」这条发布记录？成稿本身不受影响。`)) return
+  try {
+    await api.deletePublish(row.id)
+    await Promise.all([loadLedger(), loadStats()])
+    notify('已删除')
+  } catch (e) {
+    notify(`删除失败：${e.message}`, 'error')
+  }
+}
+
+const wayLabel = (w) => ({ auto: '通道直发', manual: '手动补记' }[w] || w)
+const pubStatusLabel = (s) => ({ success: '已发布', submitted: '已提交待审', failed: '失败' }[s] || s)
+
 async function load(page = paging.value.page, perPage = paging.value.perPage) {
   loading.value = true
   try {
@@ -137,16 +239,6 @@ async function publish(it, platform) {
   }
 }
 
-async function markPublished(it) {
-  try {
-    await api.updateDraftStatus(it.id, 'published')
-    it.status = 'published'
-    notify('已标记为已发布')
-  } catch (e) {
-    notify(e.message, 'error')
-  }
-}
-
 async function remove(it) {
   if (!confirm(`删除成稿「${it.title}」？`)) return
   try {
@@ -169,7 +261,7 @@ onMounted(async () => {
   } catch {
     /* 平台清单是静态的，取不到也不影响 */
   }
-  await load()
+  await Promise.all([load(), loadLedger(), loadStats()])
 })
 </script>
 
@@ -226,12 +318,12 @@ onMounted(async () => {
               >
                 {{ expanded === it.id ? '收起' : '分发' }}
               </button>
+              <!-- 已发布也留着这个按钮：同一篇发两个平台是常态，台账按次记 -->
               <button
-                v-if="it.status !== 'published'"
                 class="rounded border border-line px-2 py-1 text-[12px] hover:border-ok hover:text-ok"
-                @click="markPublished(it)"
+                @click="openLog(it)"
               >
-                标已发
+                {{ logging === it.id ? '取消' : '记发布' }}
               </button>
               <button
                 class="rounded border border-line px-2 py-1 text-[12px] hover:border-brand hover:text-brand-ink"
@@ -246,6 +338,56 @@ onMounted(async () => {
                 删
               </button>
             </div>
+          </div>
+
+          <!-- 补记发布：只问最少的信息，平台与日期必填，链接备注随意 -->
+          <div
+            v-if="logging === it.id"
+            class="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-ok/40 bg-ok/5 p-3"
+          >
+            <label class="text-[12px] text-muted">
+              平台
+              <select
+                v-model="logForm.platform"
+                aria-label="发布平台"
+                class="ml-1 rounded border border-line bg-white px-2 py-1 text-[12px]"
+              >
+                <option v-for="p in platforms" :key="p.key" :value="p.key">{{ p.label }}</option>
+              </select>
+            </label>
+            <label class="text-[12px] text-muted">
+              日期
+              <input
+                v-model="logForm.published_at"
+                type="date"
+                aria-label="发布日期"
+                class="ml-1 rounded border border-line bg-white px-2 py-1 text-[12px]"
+              />
+            </label>
+            <label class="text-[12px] text-muted">
+              链接
+              <input
+                v-model="logForm.url"
+                aria-label="发布链接"
+                placeholder="可选"
+                class="ml-1 w-40 rounded border border-line bg-white px-2 py-1 text-[12px]"
+              />
+            </label>
+            <label class="text-[12px] text-muted">
+              备注
+              <input
+                v-model="logForm.note"
+                aria-label="发布备注"
+                placeholder="可选"
+                class="ml-1 w-40 rounded border border-line bg-white px-2 py-1 text-[12px]"
+              />
+            </label>
+            <button
+              class="rounded border border-ok px-2 py-1 text-[12px] text-ok"
+              @click="submitLog(it)"
+            >
+              记入台账
+            </button>
           </div>
 
           <!-- 展开：各平台适配卡片 -->
@@ -306,6 +448,97 @@ onMounted(async () => {
       </ul>
 
       <Pagination :pagination="paging" @change="onPagingChange" />
+    </div>
+
+    <!-- 发布台账 -->
+    <div class="mt-5 rounded-xl border border-line bg-white p-4">
+      <div class="mb-3 flex flex-wrap items-center gap-2">
+        <h2 class="text-[14px] font-semibold">发布台账</h2>
+        <span class="text-[12px] text-muted">
+          本周 {{ stats.week }} · 本月 {{ stats.month }} · 累计 {{ stats.total }}
+        </span>
+        <div class="ml-auto flex flex-wrap items-center gap-2">
+          <select
+            v-model="filterPlatform"
+            aria-label="按平台筛选"
+            class="rounded border border-line bg-white px-2 py-1 text-[12px]"
+            @change="loadLedger(1)"
+          >
+            <option value="">全部平台</option>
+            <option v-for="(label, key) in platformLabels" :key="key" :value="key">{{ label }}</option>
+          </select>
+          <select
+            v-model="filterWay"
+            aria-label="按发布方式筛选"
+            class="rounded border border-line bg-white px-2 py-1 text-[12px]"
+            @change="loadLedger(1)"
+          >
+            <option value="">全部方式</option>
+            <option value="auto">通道直发</option>
+            <option value="manual">手动补记</option>
+          </select>
+          <input
+            v-model="ledgerKeyword"
+            aria-label="搜索发布记录"
+            placeholder="搜标题/链接/备注，回车"
+            class="w-44 rounded border border-line px-2 py-1 text-[12px] outline-none focus:border-brand"
+            @keyup.enter="loadLedger(1)"
+          />
+        </div>
+      </div>
+
+      <!-- 近 14 天节奏：纯 CSS 条，跟项目其余图表一致（不引图表库） -->
+      <div v-if="stats.daily.length" class="mb-3 flex items-end gap-1">
+        <div
+          v-for="d in stats.daily"
+          :key="d.day"
+          class="w-4 rounded-t bg-brand/70"
+          :style="{ height: Math.max(4, d.c * 14) + 'px' }"
+          :title="`${d.day}：${d.c} 篇`"
+        />
+        <span class="ml-2 self-end text-[12px] text-muted">近 14 天</span>
+      </div>
+
+      <p v-if="!ledger.length && !ledgerLoading" class="py-6 text-center text-[12px] text-muted">
+        还没有发布记录。上面每篇成稿点「记发布」就能补一笔。
+      </p>
+      <p v-if="ledgerLoading" class="py-6 text-center text-[12px] text-muted">加载中…</p>
+
+      <ul v-else-if="ledger.length" class="divide-y divide-line">
+        <li v-for="row in ledger" :key="row.id" class="flex items-center gap-3 py-2.5">
+          <span class="w-24 shrink-0 text-[12px] text-muted">{{ row.published_at.slice(0, 10) }}</span>
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-[13px]">{{ row.title }}</p>
+            <p v-if="row.note" class="truncate text-[12px] text-muted">{{ row.note }}</p>
+          </div>
+          <span class="shrink-0 rounded bg-line px-1.5 py-0.5 text-[12px] text-ink">
+            {{ row.platform_label }}
+          </span>
+          <span class="shrink-0 text-[12px] text-muted">{{ wayLabel(row.way) }}</span>
+          <span
+            class="shrink-0 text-[12px]"
+            :class="row.status === 'failed' ? 'text-danger' : 'text-ok'"
+          >
+            {{ pubStatusLabel(row.status) }}
+          </span>
+          <a
+            v-if="row.url"
+            :href="row.url"
+            target="_blank"
+            rel="noopener"
+            class="shrink-0 text-[12px] text-brand-ink hover:underline"
+            >链接</a
+          >
+          <button
+            class="shrink-0 rounded border border-line px-2 py-1 text-[12px] hover:text-danger"
+            @click="removeLog(row)"
+          >
+            删
+          </button>
+        </li>
+      </ul>
+
+      <Pagination :pagination="ledgerPaging" @change="onLedgerPagingChange" />
     </div>
 
     <p v-if="toast.text" class="mt-3 text-[12px]" :class="toast.type === 'error' ? 'text-danger' : 'text-muted'">

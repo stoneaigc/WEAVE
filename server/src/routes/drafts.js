@@ -3,6 +3,7 @@ import db from '../db.js'
 import { parsePaging, paginate } from '../paging.js'
 import { chatComplete } from '../aiConfig.js'
 import { adapt, PLATFORMS } from '../adapter.js'
+import { recordAutoPublish, recordPublish } from '../publishLog.js'
 import { publish, publishInfo } from '../publishers.js'
 
 const router = Router()
@@ -60,9 +61,29 @@ router.post('/:id/publish/:platform', async (req, res) => {
     // 上传后拿到的永久 media_id，不能是外链，所以这里只收本地文件。
     const imagePaths = Array.isArray(req.body?.image_paths) ? req.body.image_paths : []
     const r = await publish({ platform, draft, version, images: imagePaths })
-    db.prepare("UPDATE drafts SET status = 'published', updated_at = datetime('now','localtime') WHERE id = ?").run(id)
-    res.json({ ok: true, data: r || {}, message: '已发布' })
+    // 写台账 + 置状态，一起做（见 publishLog.recordAutoPublish）
+    const logId = recordAutoPublish({ draft, platform, result: r, images: imagePaths })
+    res.json({ ok: true, data: { ...(r || {}), log_id: logId }, message: '已发布，并记入发布台账' })
   } catch (e) {
+    /**
+     * 失败的发布也要留痕，否则"试过一次没发出去"这件事第二天就忘了，
+     * 用户只记得"我发过"，于是同一篇会重发一遍。
+     * 只记通道真的被调起的情况——501（通道没开通）不算，那是没试过。
+     */
+    if (e.status !== 501) {
+      try {
+        recordPublish({
+          draftId: draft.id,
+          title: draft.title,
+          platform,
+          way: 'auto',
+          status: 'failed',
+          note: String(e.message || '发布失败').slice(0, 300)
+        })
+      } catch {
+        /* 台账写不进去也不能把原始错误吞掉 */
+      }
+    }
     res.status(e.status || 500).json({ ok: false, error: e.message })
   }
 })

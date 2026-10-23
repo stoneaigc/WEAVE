@@ -344,7 +344,11 @@ router.get('/list', (req, res) => {
               (SELECT COUNT(*) FROM topics  WHERE status = 'pending')  AS topics_pending,
               (SELECT COUNT(*) FROM topics  WHERE status IN ('selected','drafting')) AS topics_open,
               (SELECT COUNT(*) FROM drafts  WHERE status IN ('draft','ready')) AS drafts_open,
-              (SELECT COUNT(*) FROM drafts  WHERE status = 'published' AND updated_at >= ?) AS week_published`
+              /* 发布台账落地后，「本周已发」改用 publishes。
+                 以前拿 drafts.status + updated_at 凑，两个毛病：
+                 发完又改一次稿会把 published_at 顶到今天（旧文算进本周），
+                 同一篇发两个平台只算一篇。台账按「一次发布一条」记，两个数才对得上。 */
+              (SELECT COUNT(*) FROM publishes WHERE published_at >= ?) AS week_published`
     )
     .get(nowSql(startOfToday), nowSql(startOfToday), nowSql(startOfWeek))
 

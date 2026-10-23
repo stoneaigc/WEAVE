@@ -9,6 +9,7 @@
     "dev:web": "npm --prefix web run dev",
     "build": "npm --prefix web run build",
     "check:analysis": "node tools/check-analysis.mjs",
+    "check:publish": "node tools/walkthrough/publish-ledger-smoke.mjs",
     "walkthrough": "node tools/walkthrough/walk.mjs",
     "data:export": "node server/scripts/data-sync.mjs export",
     "data:import": "node server/scripts/data-sync.mjs import",
