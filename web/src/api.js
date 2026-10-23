@@ -156,6 +156,12 @@ export const api = {
   getDaily: (date = '') => request(`/hotspots/daily${date ? `?date=${encodeURIComponent(date)}` : ''}`),
   collectDaily: () => post('/hotspots/daily/collect'),
 
+  // 回收站
+  getTrash: (params = {}) => request(`/trash${qs(params)}`),
+  restoreTrash: (id) => post('/trash/restore', { id }),
+  purgeTrash: (id) => del(`/trash/${id}`),
+  emptyTrash: () => post('/trash/empty'),
+
   getBackup: () => request('/system/backup'),
   runBackup: (force = false) => post('/system/backup', { force }),
 

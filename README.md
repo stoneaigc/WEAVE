@@ -125,11 +125,13 @@ content-hub/
 │     ├─ postAnalysis.js  单篇对比分析（规则层 + AI 解读层）
 │     ├─ publishers.js    自动发布通道注册表（契约 + 桩，各平台实现待接入）
 │     ├─ publishConfig.js 发布通道凭据（落 data/publish-config.json，不入库）
+│     ├─ publishLog.js    发布台账唯一写入口（自动发布 / 手动补记共用一套口径）
+│     ├─ trash.js         回收站（整行搬移而非软删，理由见文件头注释）
 │     ├─ aiConfig.js      AI 供应商预设、协议识别、模型别名
 │     ├─ paging.js        统一分页
-│     └─ routes/          settings / hotspots / topics / drafts / accounts / materials / schedules / system
+│     └─ routes/          settings / hotspots / topics / drafts / publishes / trash / accounts / materials / schedules / system
 ├─ web/                   前端：Vue 3 + Vite + Tailwind v4（SPA）
-│  └─ src/views/          9 个屏（含后加的「定时任务」）
+│  └─ src/views/          10 个屏（含后加的「定时任务」「回收站」）
 ├─ docs/                  PRD、实施规划、技术架构、数据源定档结论、原型图
 ├─ tools/
 │  ├─ probe/              数据源探针脚本（定档时用，可复跑）
@@ -275,23 +277,33 @@ curl -X POST http://127.0.0.1:8787/api/system/backup    # 手动再备一份（�
 ```bash
 npm install           # 会装上 playwright-core
 npm run walkthrough   # 需要服务已在 8787 运行
+npm run ui:audit      # 逐屏收集控制台错误 / 4xx / 文本泄漏，10 屏跑一遍
+npm run check:publish # 发布台账冒烟：记一笔 → 台账出现 → 删掉
+npm run check:trash   # 回收站冒烟：删一条 → 回收站出现 → 还原（会短暂改数据，结尾必还原）
 ```
+
+后两个是**断言式**冒烟（不是截图核对），失败会退出码 1，可以直接挂 CI。
 
 脚本通过 `tools/walkthrough/playwright.js` 解析 playwright 依赖：优先本地安装，也支持 `PLAYWRIGHT_MODULE=<路径>` 指向已有的全局安装。产物（截图/报告）不入库。
 
 ## 当前进度
 
-MVP 的 8 个屏全部可跑，其后又加了「定时任务」，**现共 9 屏**；**PRD 的 MVP 功能项（FR-01~FR-15）已全部实现**（2026-10-19），M1.5 的 FR-16~FR-19 也已落地（2026-10-21），主链路通过 UI 全链路走查：采集 → 选题 → 成稿 → 调优 → 适配 → 导出/复制 → 发布，监控侧录入 → 健康分 → 预警 → 诊断 → 转选题。
+MVP 的 8 个屏全部可跑，其后又加了「定时任务」与「回收站」，**现共 10 屏**；**PRD 的 MVP 功能项（FR-01~FR-15）已全部实现**（2026-10-19），M1.5 的 FR-16~FR-19 也已落地（2026-10-21），主链路通过 UI 全链路走查：采集 → 选题 → 成稿 → 调优 → 适配 → 导出/复制 → 发布，监控侧录入 → 健康分 → 预警 → 诊断 → 转选题。
 
 自动发布通道已留好契约（`publishers.js` + 桩接口），接入某平台只需补一个 `publish` 实现，前端零改动。
 
 
-**已知缺口**（截至 2026-10-22）：
+**已知缺口**（截至 2026-10-23）：
 
 - **备份只有本机这一份**。虽然有每日 `VACUUM INTO` 干净副本，但它跟原库躺在同一块盘上——盘坏了、机器丢了，两边一起没。要真保险就把 `data/backups/` 同步到另一台机器或网盘。
-- **`publishes` 发布记录表还没建**。发布动作目前只改草稿状态，没有独立的发布台账，所以「某篇在哪个平台什么时候发过」查不出来，PRD 里的发布转化长期缺少数据源。
-- **删除不可逆**，没有回收站。
 - **飞书知识库写入未接**。
+
+已补齐的一轮（2026-10-23）：
+
+- **`publishes` 发布台账**（`server/src/publishLog.js` + `routes/publishes.js`）。以前「发布」只是 `drafts.status` 上的一个状态位，答不了「哪天发的 / 发在哪个平台 / 同一篇发过几次」；看板的「本周已发」也只能拿 `status + updated_at` 近似，发完改一次稿就会被重新算进本周。现在按「一次发布一条」记，`auto`（通道直发）与 `manual`（手动补记）分开，失败也留痕（501 通道未开通不算，那是没试过）。发布页的「标已发」换成「记发布」，多问一句平台与日期，顺手就把台账记了。
+- **删除可逆（`server/src/trash.js` + `routes/trash.js` + 回收站页）**。成稿 / 选题 / 素材删除改为整行搬进 `trash` 表，30 天内可还原，还原后 id 与从表（成稿的各平台适配版）一起回来。
+  - 为什么不用「加 `deleted_at` 软删」：`topics` 上有 `UNIQUE(hotspot_id)`、`materials` 上有 `UNIQUE(content_hash)`，软删的行继续占着唯一位——删掉一个选题后同一个热点就再也转不进来，等于悄悄改掉了「删除」的语义。搬走则唯一位照常释放。
+  - 还原撞唯一约束怎么办：选题丢掉 `hotspot_id` 后放回（选题内容本身不受影响）；素材撞 `content_hash` 直接报错，不静默改数据。
 
 已完成的一轮加固：热点新鲜窗口与过期清理、AIHOT 双源去重隔离、时间口径统一、监听回环 + 跨站写保护 + SSRF 防护、前端请求超时与错误处理、导出/日期的本地化修正。
 

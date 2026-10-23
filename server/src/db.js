@@ -272,6 +272,22 @@ CREATE TABLE IF NOT EXISTS publishes (
 );
 CREATE INDEX IF NOT EXISTS idx_publishes_time ON publishes(published_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_publishes_draft ON publishes(draft_id);
+
+/**
+ * 回收站 —— 删掉的东西整行搬进来，而不是在原表上打个「已删」标记。
+ * 理由写在 trash.js 顶部：topics / materials 上有唯一索引，
+ * 软删除的行会继续占着唯一位，等于顺手改掉了「删除」的语义。
+ */
+CREATE TABLE IF NOT EXISTS trash (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  entity       TEXT NOT NULL,
+  ref_id       INTEGER NOT NULL,
+  title        TEXT,
+  payload_json TEXT NOT NULL,
+  children_json TEXT,
+  deleted_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_trash_time ON trash(deleted_at DESC, id DESC);
 `)
 
 /**

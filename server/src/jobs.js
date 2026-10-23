@@ -17,6 +17,7 @@ import { runAll, pruneHotspots } from './collector.js'
 import { detectAlerts } from './alerts.js'
 import { nowSql, hoursAgoSql } from './time.js'
 import { backupNow, KEEP } from './backup.js'
+import { pruneTrash } from './trash.js'
 
 /** 供前端渲染表单用：类型标识 → 中文名 / 说明 / 默认配置 */
 export const TASK_TYPES = {
@@ -193,11 +194,15 @@ function jobAccountAlert(config) {
 function jobPrune(config) {
   const days = num(config.days, 30)
   const r = pruneHotspots(days)
+  // 回收站一起收：它是后悔药不是仓库，留太久就成了第二个数据库
+  const trashed = pruneTrash(days)
   return {
     ok: true,
     title: '清理完成',
-    text: `删除 ${r.hotspots} 条过期热点、${r.logs} 条热度日志（保留 ${days} 天）`,
-    data: r
+    text:
+      `删除 ${r.hotspots} 条过期热点、${r.logs} 条热度日志（保留 ${days} 天）` +
+      (trashed ? `，回收站彻底清除 ${trashed} 条超期记录` : ''),
+    data: { ...r, trashed }
   }
 }
 

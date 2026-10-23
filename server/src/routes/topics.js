@@ -2,6 +2,7 @@ import { Router } from 'express'
 import db from '../db.js'
 import { parsePaging, paginate } from '../paging.js'
 import { chatComplete } from '../aiConfig.js'
+import { moveToTrash } from '../trash.js'
 
 const router = Router()
 
@@ -167,9 +168,9 @@ router.put('/:id', (req, res) => {
 })
 
 router.delete('/:id', (req, res) => {
-  const info = db.prepare('DELETE FROM topics WHERE id = ?').run(Number(req.params.id))
-  if (!info.changes) return res.status(404).json({ ok: false, error: '选题不存在' })
-  res.json({ ok: true, message: '已删除' })
+  const trashId = moveToTrash('topic', Number(req.params.id))
+  if (!trashId) return res.status(404).json({ ok: false, error: '选题不存在' })
+  res.json({ ok: true, data: { trash_id: trashId }, message: '已删除，可在回收站还原' })
 })
 
 /**

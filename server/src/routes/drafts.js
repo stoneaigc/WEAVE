@@ -4,6 +4,7 @@ import { parsePaging, paginate } from '../paging.js'
 import { chatComplete } from '../aiConfig.js'
 import { adapt, PLATFORMS } from '../adapter.js'
 import { recordAutoPublish, recordPublish } from '../publishLog.js'
+import { moveToTrash } from '../trash.js'
 import { publish, publishInfo } from '../publishers.js'
 
 const router = Router()
@@ -352,10 +353,10 @@ router.patch('/:id/status', (req, res) => {
 })
 
 router.delete('/:id', (req, res) => {
-  const info = db.prepare('DELETE FROM drafts WHERE id = ?').run(Number(req.params.id))
-  if (!info.changes) return res.status(404).json({ ok: false, error: '成稿不存在' })
-  db.prepare('DELETE FROM draft_versions WHERE draft_id = ?').run(Number(req.params.id))
-  res.json({ ok: true, message: '已删除' })
+  // 不再物理删除：整行 + 各平台适配版一起搬进回收站，可还原
+  const trashId = moveToTrash('draft', Number(req.params.id))
+  if (!trashId) return res.status(404).json({ ok: false, error: '成稿不存在' })
+  res.json({ ok: true, data: { trash_id: trashId }, message: '已删除，可在回收站还原' })
 })
 
 /** 单平台适配：算完直接落库，前端刷新就能拿到 */

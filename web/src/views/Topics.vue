@@ -120,7 +120,7 @@ async function adoptChecked() {
 }
 
 async function removeMat(m) {
-  if (!confirm(`从素材区删除「${m.title}」？`)) return
+  if (!confirm(`从素材区删除「${m.title}」？会先放进回收站，30 天内可还原。`)) return
   try {
     await api.deleteMaterial(m.id)
     await loadMaterials()
@@ -183,7 +183,7 @@ async function move(it, target) {
 }
 
 async function remove(it) {
-  if (!confirm(`删除选题「${it.title}」？`)) return
+  if (!confirm(`删除选题「${it.title}」？会先放进回收站，30 天内可还原。`)) return
   try {
     await api.deleteTopic(it.id)
     await load()

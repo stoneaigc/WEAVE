@@ -2,6 +2,7 @@ import { Router } from 'express'
 import db from '../db.js'
 import { parsePaging, paginate } from '../paging.js'
 import { searchWechat, materialHash, scriptAvailable } from '../sources/wechat.js'
+import { moveToTrash } from '../trash.js'
 
 const router = Router()
 
@@ -199,10 +200,9 @@ router.post('/batch-to-topics', (req, res) => {
 })
 
 router.delete('/:id', (req, res) => {
-  const id = Number(req.params.id)
-  const info = db.prepare('DELETE FROM materials WHERE id = ?').run(id)
-  if (!info.changes) return res.status(404).json({ ok: false, error: '素材不存在' })
-  res.json({ ok: true, message: '已删除' })
+  const trashId = moveToTrash('material', Number(req.params.id))
+  if (!trashId) return res.status(404).json({ ok: false, error: '素材不存在' })
+  res.json({ ok: true, data: { trash_id: trashId }, message: '已删除，可在回收站还原' })
 })
 
 export default router

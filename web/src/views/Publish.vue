@@ -240,7 +240,7 @@ async function publish(it, platform) {
 }
 
 async function remove(it) {
-  if (!confirm(`删除成稿「${it.title}」？`)) return
+  if (!confirm(`删除成稿「${it.title}」？会先放进回收站，30 天内可还原。`)) return
   try {
     await api.deleteDraft(it.id)
     if (expanded.value === it.id) expanded.value = null

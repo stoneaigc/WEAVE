@@ -26,6 +26,7 @@ const groups = [
     name: '系统',
     items: [
       { to: '/schedules', label: '定时任务' },
+      { to: '/trash', label: '回收站' },
       { to: '/settings', label: 'AI 模型设置' }
     ]
   }

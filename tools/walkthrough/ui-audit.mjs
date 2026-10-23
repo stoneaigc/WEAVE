@@ -50,6 +50,7 @@ async function main() {
     ['accounts', '/accounts'],
     ['accountDetail', firstAccountId ? `/accounts/${firstAccountId}` : null],
     ['schedules', '/schedules'],
+    ['trash', '/trash'],
     ['settings', '/settings']
   ]
 
