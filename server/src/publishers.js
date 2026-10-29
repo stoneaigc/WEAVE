@@ -52,6 +52,16 @@ async function wechatFetch(url, init = {}, timeoutMs = 20000) {
   }
 }
 
+/**
+ * 这三个导出给取数模块（wechatMetrics.js）复用，避免那边再抄一遍鉴权。
+ * 为什么不把取数也写进来：这个文件的职责是「发布」，混进来之后改发布逻辑
+ * 要担心影响取数，反过来也一样。共用的只是底下这层 HTTP 与 token。
+ */
+export { wechatFetch }
+export { wechatJson }
+export { getWechatToken }
+export const WECHAT_API = API
+
 /** 微信的错误藏在 200 响应的 body 里，只看 HTTP 状态码会全程误判成功 */
 async function wechatJson(res) {
   const json = await res.json().catch(() => null)

@@ -120,6 +120,11 @@ function prefill() {
     fans_total: last?.fans_total ?? '',
     posts: ''
   }
+  // 上一轮的粘贴/拉取痕迹要一起清：否则保存后 source 还带着 paste/auto
+  pasteSource.value = false
+  wxSource.value = false
+  parsed.value = null
+  pasteText.value = ''
 }
 
 async function load(resetForm = false) {
@@ -135,6 +140,7 @@ async function load(resetForm = false) {
     aiSkipped.value = ''
     // 平时不重置：诊断 / 标记标记后也会 reload，不能把用户填了一半的表单冲掉
     if (resetForm || !form.value.period_start) prefill()
+    await checkWechat()
   } catch (e) {
     loadError.value = e.message
     notify(`加载失败：${e.message}`, 'error')
@@ -170,6 +176,142 @@ const num = (v) => {
   return v === '' || v == null || !Number.isFinite(n) ? null : n
 }
 
+/* ---------------- 粘贴识别 ---------------- *
+ * 半自动采集的现实形态：四个平台里三个没有可用的官方取数接口，唯一有的公众号
+ * 还要求账号已认证。与其做爬虫长期维护，不如承认「用户每周本来就要去后台看」——
+ * 把最后一步抄数字省掉。识别出来还要人核一眼再保存，不许自动落库。
+ */
+const pasteText = ref('')
+const parsing = ref(false)
+const parsed = ref(null)
+const pasteSource = ref(false)
+
+async function parsePasted() {
+  const text = pasteText.value.trim()
+  if (!text) return
+  parsing.value = true
+  parsed.value = null
+  try {
+    const { data } = await api.parseMetrics(id, text)
+    parsed.value = data
+    if (!data.ok) {
+      notify(data.note || '这段文本里没认出数值，直接手动填就行', 'warn')
+      return
+    }
+    // 只回填认到的字段，没认到的留空由人补 —— 宁可少填不许代填
+    const f = data.fields
+    if (f.value != null) form.value.value = String(f.value)
+    if (f.interactions != null) form.value.interactions = String(f.interactions)
+    if (f.fans_total != null) form.value.fans_total = String(f.fans_total)
+    if (f.posts != null) form.value.posts = String(f.posts)
+    if (f.primary_metric) form.value.primary_metric = f.primary_metric
+    pasteSource.value = true
+    notify(data.missed?.length ? `认出 ${data.hit_count} 项，还差 ${data.missed.length} 项手动补一下` : '四项都认出来了，核一眼再保存')
+  } catch (e) {
+    notify(`识别失败：${e.message}`, 'error')
+  } finally {
+    parsing.value = false
+  }
+}
+
+/** 认出来的每一项摆出来给用户核：让「它为什么会得出这个数」看得见 */
+const parsedSummary = computed(() => {
+  const p = parsed.value
+  if (!p?.ok) return []
+  const LABEL = { value: '主指标', interactions: '互动合计', fans_total: '粉丝', posts: '发文数' }
+  const rows = [
+    ['value', p.fields.value, p.hit.primary],
+    ['interactions', p.fields.interactions, null],
+    ['fans_total', p.fields.fans_total, p.hit.fans],
+    ['posts', p.fields.posts, p.hit.posts]
+  ]
+  return rows
+    .filter(([, v]) => v != null)
+    .map(([k, v, h]) => ({
+      label: LABEL[k],
+      value: String(v),
+      alias: k === 'interactions' ? p.hit.interactions.map((x) => `${x.alias} ${x.n}`).join(' + ') : h?.alias || ''
+    }))
+})
+
+/* ---------------- 公众号官方取数 ---------------- *
+ * 三个平台用不了官方接口，公众号能用但要求号已认证 + IP 白名单。
+ * 所以入口只在「平台是公众号 且 凭据已填」时出现 —— 没填凭据的用户看到
+ * 一个点了必失败的按钮，只会以为功能坏了。
+ */
+const wxReady = ref(false)
+const wxBusy = ref(false)
+const wxSource = ref(false)
+
+async function checkWechat() {
+  wxReady.value = false
+  if (account.value?.platform !== '公众号') return
+  try {
+    wxReady.value = (await api.wechatStatus(id)).data?.enabled === true
+  } catch {
+    wxReady.value = false
+  }
+}
+
+/** 按周期算出起止：周 = +6 天，月 = 下月同日减一天 */
+const periodEnd = () => {
+  const s = form.value.period_start
+  if (!s) return ''
+  const d = new Date(`${s}T00:00:00`)
+  if (form.value.period === 'week') {
+    d.setDate(d.getDate() + 6)
+  } else {
+    d.setMonth(d.getMonth() + 1)
+    d.setDate(d.getDate() - 1)
+  }
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+async function pullFromWechat() {
+  const end = periodEnd()
+  if (!end) return notify('先选周期起始日期', 'warn')
+  wxBusy.value = true
+  try {
+    const { data } = await api.fetchWechatMetrics(id, form.value.period_start, end)
+    const f = data.fields
+    // 套成跟粘贴识别一样的形状，好让「认出了什么」复用同一块展示
+    parsed.value = {
+      ok: true,
+      fields: f,
+      missed: [],
+      dict_used: '公众号',
+      hit_count: 4,
+      notes: data.notes || [],
+      hit: {
+        primary: { alias: '图文页阅读人数' },
+        interactions: [{ alias: '分享 + 收藏' }],
+        fans: { alias: '累计关注数' },
+        posts: { alias: '本期群发次数' }
+      }
+    }
+    form.value.value = String(f.value ?? '')
+    form.value.interactions = String(f.interactions ?? '')
+    form.value.fans_total = String(f.fans_total ?? '')
+    form.value.posts = String(f.posts ?? '')
+    form.value.primary_metric = f.primary_metric
+    pasteSource.value = false
+    wxSource.value = true
+    notify('已拉取，核一眼再保存')
+  } catch (e) {
+    notify(`拉取失败：${e.message}`, 'error')
+  } finally {
+    wxBusy.value = false
+  }
+}
+
+function clearPaste() {
+  pasteText.value = ''
+  parsed.value = null
+  pasteSource.value = false
+  wxSource.value = false
+}
+
 async function saveMetrics() {
   const wild = wildDiffs()
   if (wild.length && !confirm(`本期和上一期差了 5 倍以上，确认不是手滑多打/少打一个 0？\n\n${wild.join('\n')}`)) {
@@ -202,7 +344,10 @@ async function saveMetrics() {
       value: num(value),
       interactions: num(interactions),
       fans_total: num(fans_total),
-      posts: num(posts)
+      posts: num(posts),
+      // 认出来的（paste）和官方拉回来的（auto）要分开标：将来回看某期数据
+      // 异常时，得知道它是人手敲的还是机器取的
+      source: wxSource.value ? 'auto' : pasteSource.value ? 'paste' : 'manual'
     })
     // 后端还会再判一次（防并发/前端状态过期），以它为准
     notify(r.message || '已保存本期指标', r.data?.isUpdate ? 'warn' : 'ok')
@@ -682,7 +827,56 @@ onMounted(load)
         <!-- 录入 -->
         <div class="rounded-xl border border-line bg-white p-5">
           <p class="mb-1 text-[13px] font-medium">录入本期指标</p>
-          <p class="mb-3 text-[12px] text-muted">只填 4 个字段，2 分钟搞定</p>
+          <p class="mb-3 text-[12px] text-muted">从后台复制一段数据粘进来，或直接填下面 4 个字段</p>
+
+          <!-- 粘贴识别：达不到 RESTful 的漂亮，但把每周最烦的一步省掉了 -->
+          <div class="mb-3 rounded-lg border border-line bg-bg p-2.5">
+            <textarea
+              v-model="pasteText"
+              rows="3"
+              placeholder="从平台后台复制的数据，认其中的播放/曝光/赞+评+藏/粉丝/发文数"
+              class="mb-1.5 w-full rounded-lg border border-line px-2.5 py-1.5 text-[12px] leading-relaxed outline-none focus:border-brand"
+            ></textarea>
+            <div class="flex items-center gap-2">
+              <button
+                class="rounded-lg border border-brand px-3 py-1 text-[12px] text-brand-ink disabled:opacity-50"
+                :disabled="parsing || !pasteText.trim()"
+                @click="parsePasted"
+              >
+                {{ parsing ? '识别中…' : '自动识别' }}
+              </button>
+              <button v-if="parsed || pasteText" class="text-[12px] text-muted hover:text-brand-ink" @click="clearPaste">
+                清空
+              </button>
+              <span v-if="parsed?.dict_used === '通用'" class="text-[12px] text-warn">
+                这个平台没有专用规则，用的通用识别，看清了再保存
+              </span>
+              <div v-if="wxReady" class="mt-2 border-t border-line pt-2">
+                <button
+                  class="rounded-lg border border-brand px-3 py-1 text-[12px] text-brand-ink disabled:opacity-50"
+                  :disabled="wxBusy || !form.period_start"
+                  @click="pullFromWechat"
+                >
+                  {{ wxBusy ? '拉取中…' : '从公众号后台拉取本期' }}
+                </button>
+                <p class="mt-1 text-[12px] text-muted">
+                  {{ form.period_start }} ~ {{ periodEnd() }}。需要已认证号且本机 IP 在白名单里。
+                </p>
+              </div>
+            </div>
+            <div v-if="parsed?.ok" class="mt-2 flex flex-col gap-0.5 text-[12px] leading-relaxed">
+              <template v-for="d in parsedSummary" :key="d.label">
+                <p v-if="d.value" class="text-muted">
+                  {{ d.label }}
+                  <span class="text-brand-ink">{{ d.value }}</span>
+                  <span class="text-[12px]">← {{ d.alias }}</span>
+                </p>
+              </template>
+              <p v-if="parsed.missed?.length" class="text-warn">
+                没认出来：{{ parsed.missed.join('、') }}，请手动补
+              </p>
+            </div>
+          </div>
 
           <div class="mb-2 flex gap-2">
             <select v-model="form.period" class="rounded-lg border border-line px-2 py-1.5 text-[12px]">

@@ -17,6 +17,7 @@ import { runAll, pruneHotspots } from './collector.js'
 import { detectAlerts } from './alerts.js'
 import { nowSql, hoursAgoSql } from './time.js'
 import { backupNow, KEEP } from './backup.js'
+import { fetchWechatMetrics } from './wechatMetrics.js'
 import { pruneTrash } from './trash.js'
 
 /** 供前端渲染表单用：类型标识 → 中文名 / 说明 / 默认配置 */
@@ -45,6 +46,11 @@ export const TASK_TYPES = {
     label: '备份数据库',
     desc: '用 VACUUM INTO 产一份独立副本到 data/backups/，保留最近 7 份',
     config: { force: false }
+  },
+  sync_metrics: {
+    label: '自动录入公众号指标',
+    desc: '对所有公众号账号拉上一周数据。默认只推送预览不写库，确认口径无误后可关掉「仅预览」',
+    config: { dry_run: true }
   },
   remind: {
     label: '发布提醒',
@@ -218,6 +224,116 @@ function jobBackup(config) {
 }
 
 /**
+ * 指标同步（目前只有公众号有官方取数接口）。
+ *
+ * 两个刻意的安全设计：
+ *   1. **默认 dry_run**：新增的自动化先当观察试用期。跑两周，确认口径对得上、
+ *      数值没问题，再由用户在任务里勾掉「仅预览」。默认直接写库，等于让人在没核过
+ *      这套口径之前就接受它的数据。
+ *   2. **沿用 FR-10 的「差 5 倍就刹车」**：无人值守时没法弹窗让人确认，
+ *      那就把「这一期数字怪」变成「不写，告诉你会儿」 —— 宁可少一期，
+ *      也不让一期错值把后面所有健康分基线带歪。
+ */
+function lastWeekRange() {
+  const pad = (n) => String(n).padStart(2, '0')
+  const fmt = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  const now = new Date()
+  const dow = (now.getDay() + 6) % 7 // 周一 = 0
+  const thisMonday = new Date(now)
+  thisMonday.setDate(now.getDate() - dow)
+  const lastSunday = new Date(thisMonday)
+  lastSunday.setDate(thisMonday.getDate() - 1)
+  const lastMonday = new Date(lastSunday)
+  lastMonday.setDate(lastSunday.getDate() - 6)
+  return { start: fmt(lastMonday), end: fmt(lastSunday) }
+}
+
+function wildDiff(last, fields) {
+  if (!last) return []
+  const pairs = [
+    ['主指标', fields.value, last.value],
+    ['互动', fields.interactions, last.interactions],
+    ['粉丝', fields.fans_total, last.fans_total]
+  ]
+  const out = []
+  for (const [label, cur, prev] of pairs) {
+    if (!cur || !prev) continue
+    const r = cur / prev
+    if (r > 5 || r < 0.2) out.push(`${label} ${prev} → ${cur}`)
+  }
+  return out
+}
+
+async function jobSyncMetrics(config) {
+  const dry = config.dry_run !== false
+  const { start, end } = lastWeekRange()
+  const list = db.prepare("SELECT id, name FROM accounts WHERE platform = '公众号'").all()
+
+  if (!list.length) {
+    return {
+      ok: true,
+      title: '没有可取数的账号',
+      text: '只有公众号有官方取数接口，且必须是已认证号。其他平台用录入页的「自动识别」粘贴即可。',
+      data: { skipped_no_account: true }
+    }
+  }
+
+  const done = []
+  const failed = []
+  const braked = []
+  const preview = []
+
+  for (const acc of list) {
+    try {
+      const r = await fetchWechatMetrics({ start, end })
+      const f = r.fields
+      const last = db
+        .prepare('SELECT value, interactions, fans_total FROM metrics WHERE account_id = ? ORDER BY period_start DESC, id DESC LIMIT 1')
+        .get(acc.id)
+
+      const wild = wildDiff(last, f)
+      if (wild.length) {
+        braked.push(`${acc.name}：${wild.join('；')}`)
+        continue
+      }
+
+      if (dry) {
+        preview.push(`${acc.name}　阅读 ${f.value} · 互动 ${f.interactions} · 粉丝 ${f.fans_total ?? '—'} · 发文 ${f.posts ?? '—'}`)
+        continue
+      }
+
+      db.prepare(
+        `INSERT INTO metrics (account_id, period, period_start, period_end, primary_metric, value, interactions, fans_total, posts, source)
+         VALUES (?, 'week', ?, ?, ?, ?, ?, ?, ?, 'auto')
+         ON CONFLICT(account_id, period, period_start) DO UPDATE SET
+           primary_metric = excluded.primary_metric,
+           value = excluded.value,
+           interactions = excluded.interactions,
+           fans_total = excluded.fans_total,
+           posts = excluded.posts`
+      ).run(acc.id, start, end, f.primary_metric, f.value, f.interactions, f.fans_total, f.posts)
+      done.push(acc.name)
+    } catch (e) {
+      failed.push(`${acc.name}：${e.message}`)
+    }
+  }
+
+  const lines = [`周期 ${start} ~ ${end}`]
+  if (done.length) lines.push(`已写入：${done.join('、')}`)
+  if (preview.length) lines.push('（仅预览，未写入）', ...preview)
+  if (braked.length) lines.push('与上期差 5 倍以上，未写入请人工处理：', ...braked)
+  if (failed.length) lines.push('取数失败：', ...failed)
+  if (dry && !preview.length && !failed.length && !braked.length) lines.push('没有可预览的内容')
+
+  return {
+    ok: failed.length === 0,
+    title: dry ? '公众号指标预览' : '公众号指标已同步',
+    text: lines.join('\n'),
+    data: { dry_run: dry, done: done.length, failed: failed.length, braked: braked.length }
+  }
+}
+
+/**
  * 发布提醒。
  * 提醒本身没什么信息量，真正有用的是顺带带上的「待发清单」——
  * 否则用户收到消息还得回后台翻一遍，提醒就成了另一种打扰。
@@ -270,6 +386,8 @@ export async function runJob(type, rawConfig) {
       return jobPrune(config)
     case 'backup':
       return jobBackup(config)
+    case 'sync_metrics':
+      return jobSyncMetrics(config)
     case 'remind':
       return jobRemind(config)
     default:

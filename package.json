@@ -12,6 +12,7 @@
     "check:publish": "node tools/walkthrough/publish-ledger-smoke.mjs",
     "check:trash": "node tools/walkthrough/trash-smoke.mjs",
     "check:backup": "node tools/walkthrough/backup-smoke.mjs",
+    "check:metrics": "node tools/walkthrough/metrics-parse-smoke.mjs",
     "walkthrough": "node tools/walkthrough/walk.mjs",
     "ui:audit": "node tools/walkthrough/ui-audit.mjs",
     "data:export": "node server/scripts/data-sync.mjs export",

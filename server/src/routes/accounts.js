@@ -4,6 +4,8 @@ import { parsePaging, paginate } from '../paging.js'
 import { chatComplete } from '../aiConfig.js'
 import { detectAlerts, countAlerts } from '../alerts.js'
 import { analyzePosts } from '../postAnalysis.js'
+import { parseMetrics } from '../metricParse.js'
+import { fetchWechatMetrics, wechatMetricsAvailable } from '../wechatMetrics.js'
 
 const router = Router()
 
@@ -383,6 +385,64 @@ router.get('/:id', (req, res) => {
  * 录入本期指标：只录 4 个字段（主指标 / 互动合计 / 粉丝总数 / 发文数）。
  * 早期设计要录 8 个，实测太多，录入成本高到根本坚持不下去。
  */
+/**
+ * 粘贴识别。平台由服务端的账号记录决定，不让前端传 ——
+ * 否则「前端改了平台没保存」或两边口径不一致时，会用错的那套别名解析，
+ * 出来的数字看着正常其实是错的。
+ *
+ * 纯文本进出，不写库：解析完要人工核一眼再保存，这一步不能省。
+ */
+/**
+ * 从公众号后台拉本期数据。
+ *
+ * 只读不写库：跟粘贴识别一样，回来先给用户看一眼再存。
+ * 平台不对直接拒绝 —— 免得对着一个抖音号去调微信接口。
+ */
+router.get('/:id/wechat-metrics', async (req, res) => {
+  const accountId = Number(req.params.id)
+  const acc = db.prepare('SELECT id, name, platform FROM accounts WHERE id = ?').get(accountId)
+  if (!acc) return res.status(404).json({ ok: false, error: '账号不存在' })
+  if (acc.platform !== '公众号') {
+    return res.status(400).json({ ok: false, error: `这个账号是「${acc.platform}」，只有公众号能走官方取数` })
+  }
+
+  const start = String(req.query.start || '')
+  const end = String(req.query.end || '')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) {
+    return res.status(400).json({ ok: false, error: '需要 start 与 end，格式 YYYY-MM-DD' })
+  }
+
+  try {
+    const r = await fetchWechatMetrics({ start, end })
+    res.json({ ok: true, data: r })
+  } catch (e) {
+    // 这里的失败绝大多数是资质/白名单，不是代码。
+    // 所以 200 带 ok:false 让它一路显示到页面上，而不是变成一条控制台里才看得见的 500。
+    res.json({ ok: false, error: e.message, blocker: e.blocker || 'platform' })
+  }
+})
+
+/** 前端靠它决定要不要把这个入口显示出来 */
+router.get('/:id/wechat-status', (req, res) => {
+  res.json({ ok: true, data: wechatMetricsAvailable() })
+})
+
+router.post('/:id/metrics/parse', (req, res) => {
+  const accountId = Number(req.params.id)
+  const acc = db.prepare('SELECT id, platform FROM accounts WHERE id = ?').get(accountId)
+  if (!acc) return res.status(404).json({ ok: false, error: '账号不存在' })
+
+  const text = String(req.body?.text || '')
+  const r = parseMetrics(text, acc.platform)
+  if (!r.ok) {
+    return res.json({
+      ok: true,
+      data: { ...r, note: '没能自动识别出数值，直接手动填也很快' }
+    })
+  }
+  res.json({ ok: true, data: r })
+})
+
 router.post('/:id/metrics', (req, res) => {
   const accountId = Number(req.params.id)
   if (!db.prepare('SELECT id FROM accounts WHERE id = ?').get(accountId)) {
@@ -407,6 +467,10 @@ router.post('/:id/metrics', (req, res) => {
     checked[k] = r.value
   }
 
+  // source 是白名单而不是透传：往后渲染成徽标，库里出现第五种值没人知道怎么显示
+  const asked = String(req.body?.source || 'manual')
+  const source = ['manual', 'paste', 'auto'].includes(asked) ? asked : 'manual'
+
   const record = {
     account_id: accountId,
     period,
@@ -416,7 +480,8 @@ router.post('/:id/metrics', (req, res) => {
     value: checked.value,
     interactions: checked.interactions,
     fans_total: checked.fans_total,
-    posts: checked.posts
+    posts: checked.posts,
+    source
   }
 
   // 先查有没有同周期记录：ON CONFLICT DO UPDATE 会静默覆盖，
@@ -427,7 +492,7 @@ router.post('/:id/metrics', (req, res) => {
 
   db.prepare(
     `INSERT INTO metrics (account_id, period, period_start, period_end, primary_metric, value, interactions, fans_total, posts, source)
-     VALUES (@account_id, @period, @period_start, @period_end, @primary_metric, @value, @interactions, @fans_total, @posts, 'manual')
+     VALUES (@account_id, @period, @period_start, @period_end, @primary_metric, @value, @interactions, @fans_total, @posts, @source)
      ON CONFLICT(account_id, period, period_start) DO UPDATE SET
        period_end = excluded.period_end,
        primary_metric = excluded.primary_metric,

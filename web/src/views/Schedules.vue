@@ -98,6 +98,9 @@ const DEFAULT_CONFIG = {
   account_alert: { skipIfEmpty: true },
   prune: { days: 30 },
   backup: { force: false },
+  // dry_run 默认 true：新增的自动录入先当观察期，默认直接写库等于逼用户在
+  // 还没核过口径之前就接受它的数据
+  sync_metrics: { dry_run: true },
   remind: { text: '' }
 }
 
@@ -470,6 +473,10 @@ onMounted(load)
         <label v-else-if="form.type === 'backup'" class="mt-2 flex items-center gap-2 text-[12px] text-muted">
           <input v-model="form.config.force" type="checkbox" />
           覆盖当天已有备份（不勾则当天只留一份）
+        </label>
+        <label v-if="form.type === 'sync_metrics'" class="mt-2 flex items-center gap-2 text-[12px] text-muted">
+          <input v-model="form.config.dry_run" type="checkbox" />
+          仅预览（推荐先这样跑两周，确认口径对得上再关掉）
         </label>
         <div v-else-if="form.type === 'remind'" class="mt-2">
           <input
