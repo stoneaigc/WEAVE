@@ -178,6 +178,7 @@ export const api = {
 
   getBackup: () => request('/system/backup'),
   runBackup: (force = false) => post('/system/backup', { force }),
+  saveBackupOffsite: (payload) => put('/system/backup/offsite', payload),
 
   getNotifies: () => request('/notifies'),
   createNotify: (payload) => post('/notifies', payload),

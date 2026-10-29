@@ -6,26 +6,35 @@ import PageShell from '../components/PageShell.vue'
 
 const { toast, notify } = useToast()
 
-/** 两个页签共用一页：AI 模型与发布通道都是「填凭据」，分开成两个路由反而割裂 */
+/** 几个页签共用一页：都是「配一次、之后不用管」的设置，分开成多个路由反而割裂 */
 const tab = ref('ai')
 const TABS = [
   { key: 'ai', label: 'AI 模型' },
   { key: 'publish', label: '发布通道' },
-  { key: 'lark', label: '知识库归档' }
+  { key: 'lark', label: '知识库归档' },
+  { key: 'backup', label: '数据备份' }
 ]
 
 const TAB_META = {
   ai: {
     title: 'AI 模型设置',
-    desc: '四步走：填地址 → 拉清单 → 选模型 → 测试通过再确认。配置写在页面上，不写死在代码里。'
+    desc: '四步走：填地址 → 拉清单 → 选模型 → 测试通过再确认。配置写在页面上，不写死在代码里。',
+    step: 'FR-15'
   },
   publish: {
     title: '发布通道设置',
-    desc: '填公众号凭据，保存即生效，不用重启。凭据只存本机文件，不入库、也不随备份带走。'
+    desc: '填公众号凭据，保存即生效，不用重启。凭据只存本机文件，不入库、也不随备份带走。',
+    step: 'FR-06b'
   },
   lark: {
     title: '知识库归档设置',
-    desc: '填飞书自建应用凭据与归档落点。归档是手动触发的单向写入，不做定时自动——它会把成稿正文送到飞书云端。'
+    desc: '填飞书自建应用凭据与归档落点。归档是手动触发的单向写入，不做定时自动——它会把成稿正文送到飞书云端。',
+    step: 'FR-20'
+  },
+  backup: {
+    title: '数据备份设置',
+    desc: '所有历史热点、稿件、账号指标都在那一个 db 文件里。本地备份不够 —— 跟数据同盘同目录，一起丢。这里配一份到别的盘。',
+    step: 'FR-18'
   }
 }
 
@@ -417,10 +426,94 @@ async function clearKey() {
   }
 }
 
+/* ---------------- 数据备份 ---------------- *
+ * 这一屏存在的理由：备份此前**只在服务启动时顺手做一次**，页面上没有任何入口
+ * 也没有任何状态显示 —— 服务停几天就断几天，而且没人看得出来。
+ * 所以这里要解决的是「看得见」，备份本身早就有了。
+ */
+const backup = ref(null)
+const backupBusy = ref(false)
+const backupResult = ref(null)
+const offsiteDraft = ref('')
+const offsiteBusy = ref(false)
+
+const backupStale = computed(() => backup.value?.stale !== false)
+const ageText = (d) => (d === null || d === undefined ? '从未备份' : d === 0 ? '今天' : `${d} 天前`)
+
+function fmtTime(iso) {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+async function loadBackup() {
+  try {
+    const { data } = await api.getBackup()
+    backup.value = data
+  } catch (e) {
+    notify(`加载备份状态失败：${e.message}`, 'error')
+  }
+}
+
+async function runBackupNow(force = false) {
+  backupBusy.value = true
+  backupResult.value = null
+  try {
+    const { data } = await api.runBackup(force)
+    backupResult.value = data
+    await loadBackup()
+    const bad = (data.offsite || []).filter((x) => !x.ok)
+    if (data.skipped) {
+      notify('今天已经备份过了（要重来一次点「强制重新备份」）')
+    } else {
+      notify(`已备份 ${(data.size / 1024 / 1024).toFixed(2)}MB`)
+    }
+    if (bad.length) {
+      notify(`异地同步失败 ${bad.length} 个：${bad.map((x) => x.error).join('；')}`, 'error')
+    }
+  } catch (e) {
+    notify(`备份失败：${e.message}`, 'error')
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+async function saveOffsite(list, { ensure = false } = {}) {
+  offsiteBusy.value = true
+  try {
+    const { data } = await api.saveBackupOffsite({ offsite: list, ensure })
+    if (data.created?.length) notify(`已创建目录：${data.created.join('、')}`)
+    await loadBackup()
+    if (!data.synced) notify('目录已保存，但这次同步没成，看下面那条目录的状态', 'error')
+  } catch (e) {
+    notify(e.message, 'error')
+  } finally {
+    offsiteBusy.value = false
+  }
+}
+
+/** ensure=false 时不代建目录：路径打错了就该明确报错，静默在盘根底下建出空目录更糟 */
+async function addOffsite() {
+  const dir = offsiteDraft.value.trim()
+  if (!dir) return
+  await saveOffsite([...(backup.value?.offsite?.map((o) => o.dir) || []), dir])
+  offsiteDraft.value = ''
+}
+
+async function removeOffsite(dir) {
+  await saveOffsite((backup.value?.offsite?.map((o) => o.dir) || []).filter((d) => d !== dir))
+}
+
+async function ensureOffsite(dir) {
+  await saveOffsite([...(backup.value?.offsite?.map((o) => o.dir) || []), dir], { ensure: true })
+}
+
 onMounted(() => {
   load()
   loadPublish()
   loadLark()
+  loadBackup()
 })
 </script>
 
@@ -428,7 +521,7 @@ onMounted(() => {
   <PageShell
     :title="TAB_META[tab].title"
     :desc="TAB_META[tab].desc"
-    step="FR-15 / FR-06b"
+    :step="TAB_META[tab].step"
   >
     <div class="mb-4 flex gap-2">
       <button
@@ -718,7 +811,7 @@ onMounted(() => {
     </div>
 
     <!-- 知识库归档 -->
-    <div v-else class="max-w-2xl rounded-xl border border-line bg-white p-5">
+    <div v-else-if="tab === 'lark'" class="max-w-2xl rounded-xl border border-line bg-white p-5">
       <div class="mb-4 rounded-lg border border-warn/40 bg-warn/5 p-3">
         <p class="text-[12px] text-warn">
           归档会把成稿正文写到飞书云端。织流一向是「数据默认不出本机」，所以这一步
@@ -849,6 +942,139 @@ onMounted(() => {
         <p class="mt-2 text-[12px] text-warn">
           第 4 步最容易漏：只给了 scope 不给成员身份，建节点会直接 permission_denied。
         </p>
+      </div>
+
+    </div>
+
+    <div v-else class="max-w-2xl rounded-xl border border-line bg-white p-5">
+
+      <!--
+        缺份告警要放在最上面。备份这种东西唯一的失效方式是「静默停掉」：
+        没有报错、没有异常，只是你以为它有，等真要恢复才发现是上周的。
+      -->
+      <div v-if="backupStale" class="mb-5 rounded-lg border border-line bg-bg p-3">
+        <p class="text-[13px] font-medium text-danger">
+          {{ backup?.latest ? `上次备份是 ${ageText(backup.latest_days)}` : '还没有任何备份' }}
+        </p>
+        <p class="mt-1 text-[12px] text-muted">
+          服务只在启动时自动备份一次，之后没再跑过。这不是故障，但也意味着这几天写进去的东西没有任何副本。
+        </p>
+      </div>
+
+      <!-- 本地备份 -->
+      <div class="mb-5">
+        <p class="mb-2 text-[13px] font-medium">本地备份</p>
+        <dl class="rounded-lg border border-line bg-bg p-3 text-[12px]">
+          <div class="flex justify-between py-1">
+            <dt class="text-muted">最新一份</dt>
+            <dd>{{ backup?.latest || '—' }}</dd>
+          </div>
+          <div class="flex justify-between py-1">
+            <dt class="text-muted">备份时间</dt>
+            <dd>{{ ageText(backup?.latest_days) }} · {{ fmtTime(backup?.latest_at) }}</dd>
+          </div>
+          <div class="flex justify-between py-1">
+            <dt class="text-muted">已保留</dt>
+            <dd>{{ backup?.count ?? 0 }} 份（上限 {{ backup?.keep ?? 7 }} 份）</dd>
+          </div>
+          <div class="flex justify-between py-1">
+            <dt class="shrink-0 text-muted">目录</dt>
+            <dd class="ml-4 break-all text-right">{{ backup?.dir || '—' }}</dd>
+          </div>
+        </dl>
+        <div class="mt-3 flex items-center gap-2">
+          <button
+            class="rounded-lg bg-brand px-4 py-2 text-[13px] text-white disabled:opacity-50"
+            :disabled="backupBusy"
+            @click="runBackupNow(false)"
+          >
+            {{ backupBusy ? '备份中…' : '立即备份' }}
+          </button>
+          <button
+            class="rounded-lg border border-line px-4 py-2 text-[13px] hover:border-brand hover:text-brand-ink disabled:opacity-50"
+            :disabled="backupBusy"
+            @click="runBackupNow(true)"
+          >
+            强制重新备份
+          </button>
+          <span v-if="backupResult?.skipped" class="text-[12px] text-muted">
+            今天是同一份，覆盖了一次
+          </span>
+        </div>
+        <p v-if="backupResult && !backupResult.ok" class="mt-2 text-[12px] text-danger">
+          {{ backupResult.error }}
+        </p>
+      </div>
+
+      <!-- 异地目录 -->
+      <div class="mb-5">
+        <p class="mb-1 text-[13px] font-medium">异地目录</p>
+        <p class="mb-3 text-[12px] text-muted">
+          每次本地备份完自动复制一份过去。目录必须在数据所在的 <span class="text-brand-ink">D</span> 盘之外 ——
+          同盘的另一条路径挡不住磁盘故障和一次误删。
+        </p>
+
+        <ul v-if="backup?.offsite?.length" class="mb-3 flex flex-col gap-2">
+          <li
+            v-for="o in backup.offsite"
+            :key="o.dir"
+            class="rounded-lg border border-line p-3"
+          >
+            <div class="flex items-start justify-between gap-3">
+              <p class="break-all text-[12px]">{{ o.dir }}</p>
+              <button
+                class="shrink-0 rounded border border-line px-2 py-0.5 text-[12px] hover:border-brand hover:text-brand-ink"
+                @click="removeOffsite(o.dir)"
+              >
+                移除
+              </button>
+            </div>
+            <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+              <span v-if="o.error" class="text-danger">{{ o.error }}</span>
+              <template v-else>
+                <span class="text-ok">已同步</span>
+                <span class="text-muted">{{ ageText(o.latest_days) }}</span>
+                <span v-if="o.size" class="text-muted">{{ (o.size / 1024 / 1024).toFixed(2) }}MB</span>
+              </template>
+              <button
+                v-if="o.error === '目录不存在'"
+                class="text-brand-ink hover:underline"
+                @click="ensureOffsite(o.dir)"
+              >
+                帮我建这个目录
+              </button>
+            </div>
+          </li>
+        </ul>
+        <p v-else class="mb-3 text-[12px] text-warn">
+          还没配异地目录，现在只有本地一份。
+        </p>
+
+        <div class="flex items-center gap-2">
+          <input
+            v-model="offsiteDraft"
+            class="flex-1 rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand"
+            placeholder="例如 E:\织流备份"
+            @keyup.enter="addOffsite"
+          />
+          <button
+            class="rounded-lg border border-line px-4 py-2 text-[13px] hover:border-brand hover:text-brand-ink disabled:opacity-50"
+            :disabled="offsiteBusy || !offsiteDraft.trim()"
+            @click="addOffsite"
+          >
+            {{ offsiteBusy ? '处理中…' : '添加' }}
+          </button>
+        </div>
+      </div>
+
+      <!-- 为什么：不写清楚，用户会以为多余 -->
+      <div class="rounded-lg border border-line bg-bg p-3">
+        <p class="text-[12px] font-medium">三条约定</p>
+        <ol class="mt-2 flex flex-col gap-1 text-[12px] text-muted">
+          <li>1. 备份用 VACUUM INTO 产出，不带 WAL —— 任何时候都是一份能直接打开的完整库</li>
+          <li>2. 同一天只保留一份，按文件名轮转，不会被重复启动冲掉前几天</li>
+          <li>3. 写到一半断开会在目标里留 <span class="text-brand-ink">.tmp</span> 而不会顶替有效备份 —— 半截备份比没备份更危险，因为它会说谎</li>
+        </ol>
       </div>
 
     </div>
